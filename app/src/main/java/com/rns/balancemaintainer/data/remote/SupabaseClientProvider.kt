@@ -1,10 +1,10 @@
 package com.rns.balancemaintainer.data.remote
 
 import com.rns.balancemaintainer.BuildConfig
-import io.github.jan.tennert.supabase.SupabaseClient
-import io.github.jan.tennert.supabase.createSupabaseClient
-import io.github.jan.tennert.supabase.gotrue.Auth
-import io.github.jan.tennert.supabase.postgrest.Postgrest
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.createSupabaseClient
+import io.github.jan.supabase.gotrue.Auth
+import io.github.jan.supabase.postgrest.Postgrest
 import javax.inject.Inject
 import javax.inject.Singleton
 

@@ -32,14 +32,18 @@ import java.util.Locale
 @Composable
 fun DashboardScreen(
     uiState: RnsUiState,
-    onRecordTransaction: (sourceId: Long, targetId: Long?, type: String, amount: Double, note: String?) -> Unit
+    addTrigger: Int = 0,
+    onOpenMaster: (Long) -> Unit = {},
+    onRecordTransaction: (sourceId: Long, targetId: Long?, bankName: String?, type: String, amount: Double, note: String?) -> Unit
 ) {
     val currency = remember { NumberFormat.getCurrencyInstance(Locale("en", "IN")) }
-    var showReceiveDialog by remember { mutableStateOf(false) }
-    var showSendDialog by remember { mutableStateOf(false) }
 
     val totalReceived = remember(uiState.sourceSummaries) { uiState.sourceSummaries.sumOf { it.totalReceived } }
     val totalSent = remember(uiState.sourceSummaries) { uiState.sourceSummaries.sumOf { it.totalSent } }
+    val prefs = uiState.dashboardPrefs
+    val visibleSummaries = remember(uiState.sourceSummaries, prefs.hiddenPersonIds) {
+        uiState.sourceSummaries.filter { it.person.id !in prefs.hiddenPersonIds }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -49,157 +53,110 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // Executive 2x2 KPI Grid
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    KpiCard(
-                        title = "MAINTAINED BALANCE",
-                        value = currency.format(uiState.totalMaintainedBalance),
-                        containerColor = RoyalBlue,
-                        titleColor = PureWhite.copy(alpha = 0.8f),
-                        valueColor = PureWhite,
-                        modifier = Modifier.weight(1f)
-                    )
-                    KpiCard(
-                        title = "SOURCE PERSONS",
-                        value = "${uiState.sourcePersons.size} Active",
-                        containerColor = PureWhite,
-                        titleColor = MutedSlate,
-                        valueColor = DeepNavy,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    KpiCard(
-                        title = "TOTAL RECEIVED",
-                        value = currency.format(totalReceived),
-                        containerColor = PureWhite,
-                        titleColor = MutedSlate,
-                        valueColor = SuccessGreen,
-                        modifier = Modifier.weight(1f)
-                    )
-                    KpiCard(
-                        title = "TOTAL SENT",
-                        value = currency.format(totalSent),
-                        containerColor = PureWhite,
-                        titleColor = MutedSlate,
-                        valueColor = RoyalBlue,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        // Quick Actions
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Button(
-                    onClick = { showReceiveDialog = true },
-                    enabled = uiState.sourcePersons.isNotEmpty(),
-                    colors = ButtonDefaults.buttonColors(containerColor = PureWhite, contentColor = RoyalBlue),
-                    border = BorderStroke(1.dp, RoyalBlue),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).height(46.dp)
-                ) {
-                    Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Receive", fontWeight = FontWeight.SemiBold)
-                }
-                Button(
-                    onClick = { showSendDialog = true },
-                    enabled = uiState.sourcePersons.isNotEmpty() && uiState.targetPersons.isNotEmpty(),
-                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue, contentColor = PureWhite),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).height(46.dp)
-                ) {
-                    Icon(Icons.Default.ArrowUpward, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Send to Target", fontWeight = FontWeight.SemiBold)
+        if (prefs.showKpiGrid) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        KpiCard(
+                            title = "MAINTAINED BALANCE",
+                            value = currency.format(uiState.totalMaintainedBalance),
+                            containerColor = RoyalBlue,
+                            titleColor = PureWhite.copy(alpha = 0.8f),
+                            valueColor = PureWhite,
+                            modifier = Modifier.weight(1f)
+                        )
+                        KpiCard(
+                            title = "PERSONS",
+                            value = "${uiState.sourcePersons.size} Active",
+                            containerColor = PureWhite,
+                            titleColor = MutedSlate,
+                            valueColor = DeepNavy,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        KpiCard(
+                            title = "TOTAL ADDED",
+                            value = currency.format(totalReceived),
+                            containerColor = PureWhite,
+                            titleColor = MutedSlate,
+                            valueColor = SuccessGreen,
+                            modifier = Modifier.weight(1f)
+                        )
+                        KpiCard(
+                            title = "TOTAL MINUS",
+                            value = currency.format(totalSent),
+                            containerColor = PureWhite,
+                            titleColor = MutedSlate,
+                            valueColor = RoyalBlue,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
 
-        // Horizontal Source Person Cards
-        item {
-            Text(
-                text = "Source Person Balances",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = DeepNavy
-            )
-        }
-
-        item {
-            if (uiState.sourceSummaries.isEmpty()) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = PureWhite),
-                    border = BorderStroke(1.dp, BorderSlate),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "No source persons added yet. Open the sidebar to add a Source Person.",
-                        color = MutedSlate,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            } else {
+        // Masters Overview
+        if (uiState.masters.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Masters Overview",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DeepNavy
+                )
+            }
+            item {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    items(uiState.sourceSummaries) { summary ->
+                    items(uiState.masters) { master ->
+                        val masterPersonIds = uiState.sourcePersons
+                            .filter { it.masterId == master.id }
+                            .map { it.id }
+                            .toSet()
+                        val masterBal = uiState.sourceSummaries
+                            .filter { it.person.id in masterPersonIds }
+                            .sumOf { it.currentBalance }
                         Card(
+                            onClick = { onOpenMaster(master.id) },
                             colors = CardDefaults.cardColors(containerColor = PureWhite),
-                            border = BorderStroke(1.dp, BorderSlate),
+                            border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.4f)),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.width(200.dp)
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        color = LightBlueTint,
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.Person, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = master.name,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = DeepNavy,
+                                    maxLines = 1
+                                )
+                                if (!master.bankName.isNullOrBlank()) {
                                     Text(
-                                        text = summary.person.name,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp,
-                                        color = DeepNavy,
+                                        text = master.bankName,
+                                        fontSize = 12.sp,
+                                        color = RoyalBlue,
                                         maxLines = 1
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = currency.format(summary.currentBalance),
+                                    text = currency.format(masterBal),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 18.sp,
-                                    color = if (summary.currentBalance >= 0) RoyalBlue else ErrorRed
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "In: ${currency.format(summary.totalReceived)}",
-                                    fontSize = 11.sp,
-                                    color = MutedSlate
+                                    color = if (masterBal >= 0) RoyalBlue else ErrorRed
                                 )
                                 Text(
-                                    text = "Out: ${currency.format(summary.totalSent)}",
+                                    text = "${masterPersonIds.size} Person(s)",
                                     fontSize = 11.sp,
                                     color = MutedSlate
                                 )
@@ -210,86 +167,157 @@ fun DashboardScreen(
             }
         }
 
-        // Recent Transactions
-        item {
-            Text(
-                text = "Recent Transactions",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = DeepNavy
-            )
-        }
-
-        items(uiState.transactions.take(15)) { tx ->
-            val sourceName = uiState.sourcePersons.find { it.id == tx.sourcePersonId }?.name ?: "Source #${tx.sourcePersonId}"
-            val target = uiState.targetPersons.find { it.id == tx.targetPersonId }
-            val subtitle = if (tx.type == "SENT" && target != null) {
-                "To ${target.name} (${target.bankName})"
-            } else {
-                tx.note ?: "Balance entry"
+        // Horizontal Person Balances
+        if (prefs.showPersonBalances) {
+            item {
+                Text(
+                    text = "Person Balances",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DeepNavy
+                )
             }
 
-            Card(
-                colors = CardDefaults.cardColors(containerColor = PureWhite),
-                border = BorderStroke(1.dp, BorderSlate),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            imageVector = if (tx.type == "RECEIVED") Icons.Default.ArrowDownward else Icons.Default.AccountBalance,
-                            contentDescription = null,
-                            tint = if (tx.type == "RECEIVED") SuccessGreen else RoyalBlue,
-                            modifier = Modifier.size(20.dp)
+            item {
+                if (visibleSummaries.isEmpty()) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PureWhite),
+                        border = BorderStroke(1.dp, BorderSlate),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (uiState.sourcePersons.isEmpty()) {
+                                "No persons added yet. Open the sidebar -> Persons to add a Person."
+                            } else {
+                                "All person balances are hidden in Settings -> Dashboard Customization."
+                            },
+                            color = MutedSlate,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(text = sourceName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = DeepNavy)
-                            Text(text = subtitle, fontSize = 12.sp, color = MutedSlate)
+                    }
+                } else {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(visibleSummaries) { summary ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = PureWhite),
+                                border = BorderStroke(1.dp, BorderSlate),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.width(200.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Surface(
+                                            color = LightBlueTint,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(Icons.Default.Person, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = summary.person.name,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                            color = DeepNavy,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text(
+                                        text = currency.format(summary.currentBalance),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 18.sp,
+                                        color = if (summary.currentBalance >= 0) RoyalBlue else ErrorRed
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "In: ${currency.format(summary.totalReceived)}",
+                                        fontSize = 11.sp,
+                                        color = MutedSlate
+                                    )
+                                    Text(
+                                        text = "Out: ${currency.format(summary.totalSent)}",
+                                        fontSize = 11.sp,
+                                        color = MutedSlate
+                                    )
+                                }
+                            }
                         }
                     }
-                    Text(
-                        text = (if (tx.type == "RECEIVED") "+ " else "- ") + currency.format(tx.amount),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = if (tx.type == "RECEIVED") SuccessGreen else DeepNavy
-                    )
                 }
             }
         }
-    }
 
-    if (showReceiveDialog) {
-        TransactionDialog(
-            title = "Receive from Source Person",
-            sourcePersons = uiState.sourcePersons,
-            targetPersons = emptyList(),
-            requireTarget = false,
-            onDismiss = { showReceiveDialog = false },
-            onConfirm = { sourceId, _, amount, note ->
-                onRecordTransaction(sourceId, null, "RECEIVED", amount, note)
-                showReceiveDialog = false
+        // Recent Transactions
+        if (prefs.showRecentTransactions) {
+            item {
+                Text(
+                    text = "Recent Transactions",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DeepNavy
+                )
             }
-        )
-    }
 
-    if (showSendDialog) {
-        TransactionDialog(
-            title = "Send to Target Person / Bank",
-            sourcePersons = uiState.sourcePersons,
-            targetPersons = uiState.targetPersons,
-            requireTarget = true,
-            onDismiss = { showSendDialog = false },
-            onConfirm = { sourceId, targetId, amount, note ->
-                onRecordTransaction(sourceId, targetId, "SENT", amount, note)
-                showSendDialog = false
+            items(uiState.transactions.take(15)) { tx ->
+                val sourceName = uiState.sourcePersons.find { it.id == tx.sourcePersonId }?.name ?: "Person #${tx.sourcePersonId}"
+                val targetName = uiState.sourcePersons.find { it.id == tx.targetPersonId }?.name
+                    ?: uiState.targetPersons.find { it.id == tx.targetPersonId }?.name
+                val bankLabel = tx.bankName?.takeIf { it.isNotBlank() }
+                val subtitle = buildString {
+                    if (targetName != null) append("To $targetName")
+                    if (!bankLabel.isNullOrBlank()) {
+                        if (isNotEmpty()) append(" | ")
+                        append("Bank: $bankLabel")
+                    }
+                    if (!tx.note.isNullOrBlank()) {
+                        if (isNotEmpty()) append(" | ")
+                        append(tx.note)
+                    }
+                    if (isEmpty()) append("Balance entry")
+                }
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = PureWhite),
+                    border = BorderStroke(1.dp, BorderSlate),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = if (tx.type == "RECEIVED") Icons.Default.ArrowDownward else Icons.Default.AccountBalance,
+                                contentDescription = null,
+                                tint = if (tx.type == "RECEIVED") SuccessGreen else RoyalBlue,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(text = sourceName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = DeepNavy)
+                                Text(text = subtitle, fontSize = 12.sp, color = MutedSlate)
+                            }
+                        }
+                        Text(
+                            text = (if (tx.type == "RECEIVED") "+ " else "- ") + currency.format(tx.amount),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = if (tx.type == "RECEIVED") SuccessGreen else DeepNavy
+                        )
+                    }
+                }
             }
-        )
+        }
     }
 }
 
@@ -330,20 +358,47 @@ private fun KpiCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TransactionDialog(
+fun TransactionDialog(
     title: String,
     sourcePersons: List<SourcePerson>,
-    targetPersons: List<TargetPerson>,
+    targetPersons: List<SourcePerson>,
+    availableBanks: List<String>,
     requireTarget: Boolean,
+    initialSourceId: Long? = null,
+    initialTargetId: Long? = null,
+    initialBankName: String? = null,
+    initialType: String = "RECEIVED",
+    allowTypeSwitch: Boolean = false,
+    initialAmount: Double? = null,
+    initialNote: String? = null,
     onDismiss: () -> Unit,
-    onConfirm: (Long, Long?, Double, String?) -> Unit
+    onConfirm: (Long, Long?, String?, String, Double, String?) -> Unit
 ) {
-    var selectedSource by remember { mutableStateOf(sourcePersons.firstOrNull()) }
-    var selectedTarget by remember { mutableStateOf(targetPersons.firstOrNull()) }
-    var amountText by remember { mutableStateOf("") }
-    var noteText by remember { mutableStateOf("") }
+    var selectedType by remember(initialType) { mutableStateOf(initialType) }
+    var selectedSource by remember(initialSourceId, sourcePersons) {
+        mutableStateOf(
+            initialSourceId?.let { id -> sourcePersons.find { it.id == id } } ?: sourcePersons.firstOrNull()
+        )
+    }
+    var selectedTarget by remember(initialTargetId, targetPersons) {
+        mutableStateOf(
+            initialTargetId?.let { id -> targetPersons.find { it.id == id } }
+                ?: if (requireTarget) targetPersons.firstOrNull() else null
+        )
+    }
+    var selectedBank by remember(initialBankName, selectedSource) {
+        mutableStateOf(
+            initialBankName
+                ?: selectedSource?.bankName?.takeIf { it.isNotBlank() }
+                ?: availableBanks.firstOrNull()
+                ?: ""
+        )
+    }
+    var amountText by remember(initialAmount) { mutableStateOf(initialAmount?.toString() ?: "") }
+    var noteText by remember(initialNote) { mutableStateOf(initialNote ?: "") }
     var sourceExpanded by remember { mutableStateOf(false) }
     var targetExpanded by remember { mutableStateOf(false) }
+    var bankExpanded by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -351,15 +406,35 @@ private fun TransactionDialog(
         title = { Text(title, fontWeight = FontWeight.Bold, color = DeepNavy, fontSize = 17.sp) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (allowTypeSwitch) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("RECEIVED", "SENT").forEach { typeOption ->
+                            FilterChip(
+                                selected = selectedType == typeOption,
+                                onClick = { selectedType = typeOption },
+                                label = { Text(typeOption, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = RoyalBlue,
+                                    selectedLabelColor = PureWhite,
+                                    containerColor = OffWhiteSurface,
+                                    labelColor = DeepNavy
+                                )
+                            )
+                        }
+                    }
+                }
+
                 ExposedDropdownMenuBox(
                     expanded = sourceExpanded,
                     onExpandedChange = { sourceExpanded = it }
                 ) {
                     OutlinedTextField(
-                        value = selectedSource?.name ?: "Select Source Person",
+                        value = selectedSource?.let {
+                            if (!it.bankName.isNullOrBlank()) "${it.name} (${it.bankName})" else it.name
+                        } ?: "Select From Person",
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Source Person") },
+                        label = { Text("From Person") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = sourceExpanded) },
                         modifier = Modifier.menuAnchor().fillMaxWidth()
                     )
@@ -369,9 +444,16 @@ private fun TransactionDialog(
                     ) {
                         sourcePersons.forEach { person ->
                             DropdownMenuItem(
-                                text = { Text(person.name) },
+                                text = {
+                                    Text(
+                                        if (!person.bankName.isNullOrBlank()) "${person.name} (${person.bankName})" else person.name
+                                    )
+                                },
                                 onClick = {
                                     selectedSource = person
+                                    if (!person.bankName.isNullOrBlank()) {
+                                        selectedBank = person.bankName
+                                    }
                                     sourceExpanded = false
                                 }
                             )
@@ -379,16 +461,18 @@ private fun TransactionDialog(
                     }
                 }
 
-                if (requireTarget) {
+                if (targetPersons.isNotEmpty()) {
                     ExposedDropdownMenuBox(
                         expanded = targetExpanded,
                         onExpandedChange = { targetExpanded = it }
                     ) {
                         OutlinedTextField(
-                            value = selectedTarget?.let { "${it.name} (${it.bankName})" } ?: "Select Target Person",
+                            value = selectedTarget?.let {
+                                if (!it.bankName.isNullOrBlank()) "${it.name} (${it.bankName})" else it.name
+                            } ?: if (requireTarget) "Select To Person" else "None (Self / External)",
                             onValueChange = {},
                             readOnly = true,
-                            label = { Text("Target Person & Bank") },
+                            label = { Text(if (requireTarget) "To Person" else "To Person (Optional)") },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = targetExpanded) },
                             modifier = Modifier.menuAnchor().fillMaxWidth()
                         )
@@ -396,15 +480,59 @@ private fun TransactionDialog(
                             expanded = targetExpanded,
                             onDismissRequest = { targetExpanded = false }
                         ) {
-                            targetPersons.forEach { target ->
+                            if (!requireTarget) {
                                 DropdownMenuItem(
-                                    text = { Text("${target.name} (${target.bankName})") },
+                                    text = { Text("None (Self / External)") },
                                     onClick = {
-                                        selectedTarget = target
+                                        selectedTarget = null
                                         targetExpanded = false
                                     }
                                 )
                             }
+                            targetPersons.forEach { target ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (!target.bankName.isNullOrBlank()) "${target.name} (${target.bankName})" else target.name
+                                        )
+                                    },
+                                    onClick = {
+                                        selectedTarget = target
+                                        if (!target.bankName.isNullOrBlank()) {
+                                            selectedBank = target.bankName
+                                        }
+                                        targetExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ExposedDropdownMenuBox(
+                    expanded = bankExpanded,
+                    onExpandedChange = { bankExpanded = it }
+                ) {
+                    OutlinedTextField(
+                        value = selectedBank,
+                        onValueChange = { selectedBank = it },
+                        label = { Text("Bank Name (Optional)") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = bankExpanded) },
+                        singleLine = true,
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = bankExpanded,
+                        onDismissRequest = { bankExpanded = false }
+                    ) {
+                        availableBanks.forEach { bank ->
+                            DropdownMenuItem(
+                                text = { Text(bank) },
+                                onClick = {
+                                    selectedBank = bank
+                                    bankExpanded = false
+                                }
+                            )
                         }
                     }
                 }
@@ -433,10 +561,19 @@ private fun TransactionDialog(
                 onClick = {
                     val src = selectedSource ?: return@Button
                     if (amount != null && amount > 0) {
-                        onConfirm(src.id, selectedTarget?.id, amount, noteText)
+                        onConfirm(
+                            src.id,
+                            selectedTarget?.id,
+                            selectedBank.trim().ifEmpty { null },
+                            selectedType,
+                            amount,
+                            noteText
+                        )
                     }
                 },
-                enabled = selectedSource != null && (!requireTarget || selectedTarget != null) && (amount != null && amount > 0),
+                enabled = selectedSource != null &&
+                    (!requireTarget || selectedTarget != null) &&
+                    (amount != null && amount > 0),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
             ) {
                 Text("Confirm")

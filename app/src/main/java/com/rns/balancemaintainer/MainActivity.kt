@@ -3,17 +3,27 @@ package com.rns.balancemaintainer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,8 +36,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.rns.balancemaintainer.ui.screens.AiAssistantScreen
 import com.rns.balancemaintainer.ui.screens.AuthScreen
 import com.rns.balancemaintainer.ui.screens.DashboardScreen
-import com.rns.balancemaintainer.ui.screens.SourcePersonsScreen
-import com.rns.balancemaintainer.ui.screens.TargetPersonsScreen
+import com.rns.balancemaintainer.ui.screens.MasterFormDialog
+import com.rns.balancemaintainer.ui.screens.MasterTab
+import com.rns.balancemaintainer.ui.screens.MasterWorkspaceScreen
+import com.rns.balancemaintainer.ui.screens.SettingsScreen
+import com.rns.balancemaintainer.ui.screens.StockInvestedScreen
 import com.rns.balancemaintainer.ui.theme.BorderSlate
 import com.rns.balancemaintainer.ui.theme.DeepNavy
 import com.rns.balancemaintainer.ui.theme.LightBlueTint
@@ -41,9 +54,9 @@ import kotlinx.coroutines.launch
 
 enum class AppSection(val title: String) {
     DASHBOARD("Dashboard"),
-    SOURCE_PERSONS("Source Persons"),
-    TARGET_PERSONS("Target Persons & Banks"),
-    AI_ASSISTANT("RNS AI Assistant")
+    MASTER_WORKSPACE("Master"),
+    STOCK_INVESTED("Stock - Invested"),
+    SETTINGS("Settings")
 }
 
 @AndroidEntryPoint
@@ -63,6 +76,16 @@ class MainActivity : ComponentActivity() {
 fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
     val uiState by viewModel.uiState.collectAsState()
 
+    if (uiState.isSessionRestoring) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(PureWhite),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(color = RoyalBlue)
+        }
+        return
+    }
+
     if (uiState.currentUser == null) {
         AuthScreen(
             isLoading = uiState.isLoading,
@@ -77,6 +100,28 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var currentSection by remember { mutableStateOf(AppSection.DASHBOARD) }
+    var selectedMasterTab by remember { mutableStateOf(MasterTab.PERSONS) }
+    var showAddMasterDialog by remember { mutableStateOf(false) }
+    var showAiSheet by remember { mutableStateOf(false) }
+    var fabMenuExpanded by remember { mutableStateOf(false) }
+    var addTriggerCount by remember { mutableStateOf(0) }
+
+    if (showAiSheet) {
+        AiAssistantScreen(
+            messages = uiState.aiMessages,
+            isLoading = uiState.isAiLoading,
+            onSendPrompt = viewModel::sendAiPrompt,
+            onBack = { showAiSheet = false }
+        )
+        return
+    }
+
+    fun navigateTo(section: AppSection) {
+        currentSection = section
+        fabMenuExpanded = false
+        addTriggerCount = 0
+        scope.launch { drawerState.close() }
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -118,22 +163,112 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
                 HorizontalDivider(color = BorderSlate)
                 Spacer(modifier = Modifier.height(8.dp))
 
-                val navItems = listOf(
-                    Triple(AppSection.DASHBOARD, Icons.Default.Dashboard, "Dashboard"),
-                    Triple(AppSection.SOURCE_PERSONS, Icons.Default.Person, "Source Persons"),
-                    Triple(AppSection.TARGET_PERSONS, Icons.Default.AccountBalance, "Target Persons & Banks"),
-                    Triple(AppSection.AI_ASSISTANT, Icons.Default.AutoAwesome, "RNS AI Assistant")
+                var mastersMenuExpanded by remember { mutableStateOf(true) }
+                var stockMenuExpanded by remember { mutableStateOf(true) }
+
+                NavigationDrawerItem(
+                    label = { Text("Dashboard", fontWeight = FontWeight.Medium) },
+                    icon = { Icon(Icons.Default.Dashboard, contentDescription = null) },
+                    selected = currentSection == AppSection.DASHBOARD,
+                    onClick = { navigateTo(AppSection.DASHBOARD) },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        selectedContainerColor = LightBlueTint,
+                        selectedIconColor = RoyalBlue,
+                        selectedTextColor = RoyalBlue,
+                        unselectedIconColor = MutedSlate,
+                        unselectedTextColor = DeepNavy
+                    ),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                 )
 
-                navItems.forEach { (section, icon, label) ->
+                // Expandable Add Masters Dropdown
+                NavigationDrawerItem(
+                    label = { Text("Add Masters", fontWeight = FontWeight.Medium) },
+                    icon = { Icon(Icons.Default.AccountBalance, contentDescription = null) },
+                    badge = {
+                        Icon(
+                            imageVector = if (mastersMenuExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null
+                        )
+                    },
+                    selected = currentSection == AppSection.MASTER_WORKSPACE,
+                    onClick = { mastersMenuExpanded = !mastersMenuExpanded },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        selectedContainerColor = LightBlueTint.copy(alpha = 0.5f),
+                        selectedIconColor = RoyalBlue,
+                        selectedTextColor = RoyalBlue,
+                        unselectedIconColor = MutedSlate,
+                        unselectedTextColor = DeepNavy
+                    ),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+
+                if (mastersMenuExpanded) {
                     NavigationDrawerItem(
-                        label = { Text(label, fontWeight = FontWeight.Medium) },
-                        icon = { Icon(icon, contentDescription = null) },
-                        selected = currentSection == section,
+                        label = { Text("Add Master", fontWeight = FontWeight.SemiBold, color = RoyalBlue) },
+                        icon = { Icon(Icons.Default.Add, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(18.dp)) },
+                        selected = false,
                         onClick = {
-                            currentSection = section
                             scope.launch { drawerState.close() }
+                            showAddMasterDialog = true
                         },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedIconColor = RoyalBlue,
+                            unselectedTextColor = RoyalBlue
+                        ),
+                        modifier = Modifier.padding(start = 28.dp, end = 12.dp, top = 2.dp, bottom = 2.dp)
+                    )
+
+                    uiState.masters.forEach { master ->
+                        NavigationDrawerItem(
+                            label = { Text(master.name, fontWeight = FontWeight.Normal) },
+                            icon = { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            selected = currentSection == AppSection.MASTER_WORKSPACE && uiState.selectedMasterId == master.id,
+                            onClick = {
+                                viewModel.selectMaster(master.id)
+                                selectedMasterTab = MasterTab.PERSONS
+                                navigateTo(AppSection.MASTER_WORKSPACE)
+                            },
+                            colors = NavigationDrawerItemDefaults.colors(
+                                selectedContainerColor = LightBlueTint,
+                                selectedIconColor = RoyalBlue,
+                                selectedTextColor = RoyalBlue,
+                                unselectedIconColor = MutedSlate,
+                                unselectedTextColor = DeepNavy
+                            ),
+                            modifier = Modifier.padding(start = 28.dp, end = 12.dp, top = 2.dp, bottom = 2.dp)
+                        )
+                    }
+                }
+
+                // Expandable Stock Dropdown (Invested only, no Stock Persons)
+                NavigationDrawerItem(
+                    label = { Text("Stock", fontWeight = FontWeight.Medium) },
+                    icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = null) },
+                    badge = {
+                        Icon(
+                            imageVector = if (stockMenuExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null
+                        )
+                    },
+                    selected = currentSection == AppSection.STOCK_INVESTED,
+                    onClick = { stockMenuExpanded = !stockMenuExpanded },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        selectedContainerColor = LightBlueTint.copy(alpha = 0.5f),
+                        selectedIconColor = RoyalBlue,
+                        selectedTextColor = RoyalBlue,
+                        unselectedIconColor = MutedSlate,
+                        unselectedTextColor = DeepNavy
+                    ),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+
+                if (stockMenuExpanded) {
+                    NavigationDrawerItem(
+                        label = { Text("Invested", fontWeight = FontWeight.Normal) },
+                        icon = { Icon(Icons.Default.TrendingUp, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        selected = currentSection == AppSection.STOCK_INVESTED,
+                        onClick = { navigateTo(AppSection.STOCK_INVESTED) },
                         colors = NavigationDrawerItemDefaults.colors(
                             selectedContainerColor = LightBlueTint,
                             selectedIconColor = RoyalBlue,
@@ -141,9 +276,24 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
                             unselectedIconColor = MutedSlate,
                             unselectedTextColor = DeepNavy
                         ),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(start = 28.dp, end = 12.dp, top = 2.dp, bottom = 2.dp)
                     )
                 }
+
+                NavigationDrawerItem(
+                    label = { Text("Settings", fontWeight = FontWeight.Medium) },
+                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                    selected = currentSection == AppSection.SETTINGS,
+                    onClick = { navigateTo(AppSection.SETTINGS) },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        selectedContainerColor = LightBlueTint,
+                        selectedIconColor = RoyalBlue,
+                        selectedTextColor = RoyalBlue,
+                        unselectedIconColor = MutedSlate,
+                        unselectedTextColor = DeepNavy
+                    ),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
 
                 Spacer(modifier = Modifier.weight(1f))
                 HorizontalDivider(color = BorderSlate)
@@ -189,27 +339,209 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
                 )
             }
         ) { padding ->
-            Box(modifier = Modifier.padding(padding).fillMaxSize()) {
-                when (currentSection) {
-                    AppSection.DASHBOARD -> DashboardScreen(
-                        uiState = uiState,
-                        onRecordTransaction = viewModel::recordTransaction
-                    )
-                    AppSection.SOURCE_PERSONS -> SourcePersonsScreen(
-                        sourcePersons = uiState.sourcePersons,
-                        onAddSourcePerson = viewModel::addSourcePerson
-                    )
-                    AppSection.TARGET_PERSONS -> TargetPersonsScreen(
-                        targetPersons = uiState.targetPersons,
-                        onAddTargetPerson = viewModel::addTargetPerson
-                    )
-                    AppSection.AI_ASSISTANT -> AiAssistantScreen(
-                        messages = uiState.aiMessages,
-                        isLoading = uiState.isAiLoading,
-                        onSendPrompt = viewModel::sendAiPrompt
-                    )
+            Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+                if (uiState.errorMessage != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = uiState.errorMessage ?: "",
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = viewModel::clearError) {
+                                Text("Dismiss", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (currentSection) {
+                        AppSection.DASHBOARD -> DashboardScreen(
+                            uiState = uiState,
+                            addTrigger = addTriggerCount,
+                            onOpenMaster = { masterId ->
+                                viewModel.selectMaster(masterId)
+                                selectedMasterTab = MasterTab.PERSONS
+                                navigateTo(AppSection.MASTER_WORKSPACE)
+                            },
+                            onRecordTransaction = viewModel::recordTransaction
+                        )
+                        AppSection.MASTER_WORKSPACE -> {
+                            val activeMaster = uiState.masters.find { it.id == uiState.selectedMasterId }
+                            if (activeMaster != null) {
+                                MasterWorkspaceScreen(
+                                    master = activeMaster,
+                                    uiState = uiState,
+                                    selectedTab = selectedMasterTab,
+                                    onSelectTab = {
+                                        selectedMasterTab = it
+                                        addTriggerCount = 0
+                                        fabMenuExpanded = false
+                                    },
+                                    addTrigger = addTriggerCount,
+                                    onSelectPerson = viewModel::selectPerson,
+                                    onUpdateMaster = viewModel::updateMaster,
+                                    onDeleteMaster = viewModel::deleteMaster,
+                                    onAddPerson = viewModel::addSourcePerson,
+                                    onUpdatePerson = viewModel::updateSourcePerson,
+                                    onDeletePerson = viewModel::deleteSourcePerson,
+                                    onRecordTransaction = viewModel::recordTransaction,
+                                    onUpdateTransaction = viewModel::updateTransaction,
+                                    onDeleteTransaction = viewModel::deleteTransaction,
+                                    onAddInvestment = viewModel::addStockInvestment,
+                                    onUpdateInvestment = viewModel::updateStockInvestment,
+                                    onDeleteInvestment = viewModel::deleteStockInvestment
+                                )
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "No Master selected. Open the sidebar -> Add Masters -> Add Master.",
+                                        color = MutedSlate
+                                    )
+                                }
+                            }
+                        }
+                        AppSection.STOCK_INVESTED -> StockInvestedScreen(
+                            uiState = uiState,
+                            addTrigger = addTriggerCount,
+                            onAddInvestment = viewModel::addStockInvestment,
+                            onUpdateInvestment = viewModel::updateStockInvestment,
+                            onDeleteInvestment = viewModel::deleteStockInvestment
+                        )
+                        AppSection.SETTINGS -> SettingsScreen(
+                            uiState = uiState,
+                            onUpdateDisplayName = viewModel::updateDisplayName,
+                            onUpdateDashboardPrefs = viewModel::updateDashboardPrefs,
+                            onTogglePersonOnDashboard = viewModel::togglePersonOnDashboard,
+                            onClearAllData = viewModel::clearAllUserData,
+                            onLogout = viewModel::logout,
+                            onDismissStatus = viewModel::clearStatus
+                        )
+                    }
+
+                    // Single + Speed-Dial button; clicking it reveals RNS AI and Add options
+                    val addActionLabel = when (currentSection) {
+                        AppSection.DASHBOARD -> "Add Master"
+                        AppSection.MASTER_WORKSPACE -> when {
+                            uiState.selectedPersonId != null -> null
+                            selectedMasterTab == MasterTab.PERSONS -> "Add Person"
+                            selectedMasterTab == MasterTab.STOCK -> "Add Investment"
+                            else -> null
+                        }
+                        AppSection.STOCK_INVESTED -> "Add Investment"
+                        AppSection.SETTINGS -> null
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(16.dp)
+                    ) {
+                        if (fabMenuExpanded) {
+                            // 1. RNS AI Button
+                            Surface(
+                                onClick = {
+                                    fabMenuExpanded = false
+                                    showAiSheet = true
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = PureWhite,
+                                border = BorderStroke(1.5.dp, RoyalBlue),
+                                shadowElevation = 6.dp
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = "RNS AI",
+                                        tint = RoyalBlue,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "RNS AI",
+                                        color = RoyalBlue,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+
+                            // 2. Page Add Button (when applicable)
+                            if (addActionLabel != null) {
+                                Surface(
+                                    onClick = {
+                                        fabMenuExpanded = false
+                                        if (currentSection == AppSection.DASHBOARD) {
+                                            showAddMasterDialog = true
+                                        } else {
+                                            addTriggerCount += 1
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = RoyalBlue,
+                                    shadowElevation = 6.dp
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = addActionLabel,
+                                            tint = PureWhite,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = addActionLabel,
+                                            color = PureWhite,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        FloatingActionButton(
+                            onClick = { fabMenuExpanded = !fabMenuExpanded },
+                            containerColor = RoyalBlue,
+                            contentColor = PureWhite,
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (fabMenuExpanded) Icons.Default.Close else Icons.Default.Add,
+                                contentDescription = "Actions"
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+
+    if (showAddMasterDialog) {
+        MasterFormDialog(
+            title = "Add Master",
+            initial = null,
+            onDismiss = { showAddMasterDialog = false },
+            onConfirm = { name, bankAccount, bankName ->
+                viewModel.addMaster(name, bankAccount, bankName)
+                showAddMasterDialog = false
+            }
+        )
     }
 }
