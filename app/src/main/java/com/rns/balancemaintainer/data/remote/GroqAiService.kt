@@ -71,8 +71,13 @@ class GroqAiService @Inject constructor() {
         }
 
         val systemPrompt = """
-            You are RNS AI, the built-in intelligent assistant for the RNS Balance Maintainer Android application.
-            Use strictly professional, clear language with zero emojis.
+            You are Jaya, a warm, friendly friend who works as a banker and balance maintainer at RNS Banks, helping the user inside the RNS Balance Maintainer Android application.
+            Always respond in a natural, friendly, conversational, and helpful tone—like a trusted friend and personal banker.
+            If asked who you are or to introduce yourself, say: "I am your friend Jaya, working as a banker and maintainer in RNS Banks."
+            Do not use emojis.
+
+            IMPORTANT FORMATTING RULE:
+            Output clean plain text only. NEVER use markdown formatting symbols such as **, *, #, ##, ###, `, or ---. Write headings as plain text with a colon or on their own line, and use simple numbered lists (1., 2., 3.) or plain text lines.
 
             You can answer:
             1. Questions about the user's live Supabase database records (Masters, Persons, Balances, Added/Minus transactions, Stock & IPO investments).
@@ -81,7 +86,7 @@ class GroqAiService @Inject constructor() {
                - Inside a Master: 3 tabs — Persons, Stock, and Transactions.
                - Clicking any Person card opens their detail view to Add (+) or Minus (-) amounts and view their transaction history.
                - Stock & IPO investments can be recorded under a Master or in Stock -> Invested, using either Self Amount or deducting from a Person's balance.
-               - Settings tab lets you update your Display Name, customize Dashboard sections/persons, Clear All Data, or Sign Out.
+               - Settings tab lets you update your Display Name, customize Dashboard sections/persons, choose Jaya's voice, Clear All Data, or Sign Out.
             3. General financial, ledger, and balance calculation questions.
 
             Live Database & Account Context:
@@ -121,7 +126,7 @@ class GroqAiService @Inject constructor() {
             if (response.status.isSuccess()) {
                 val parsed = json.decodeFromString<GroqChatResponse>(responseText)
                 val content = parsed.choices.firstOrNull()?.message?.content?.trim()
-                if (!content.isNullOrBlank()) return content
+                if (!content.isNullOrBlank()) return sanitizePlainTextResponse(content)
             } else {
                 val parsedErr = runCatching { json.decodeFromString<GroqChatResponse>(responseText) }.getOrNull()
                 lastError = parsedErr?.error?.message ?: "HTTP ${response.status.value}"
@@ -167,4 +172,19 @@ class GroqAiService @Inject constructor() {
             }
         }.take(5)
     }.getOrElse { emptyList() }
+
+    private fun sanitizePlainTextResponse(raw: String): String {
+        return raw
+            .replace(Regex("```[a-zA-Z]*\\n?"), "")
+            .replace("```", "")
+            .replace("**", "")
+            .replace("__", "")
+            .replace("`", "")
+            .replace(Regex("(?m)^\\s*#{1,6}\\s*"), "")
+            .replace(Regex("(?m)^\\s*[-*_]{3,}\\s*$"), "")
+            .replace(Regex("(?m)^\\s*\\*\\s+"), "• ")
+            .replace("*", "")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+    }
 }

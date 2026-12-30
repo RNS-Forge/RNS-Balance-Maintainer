@@ -22,7 +22,10 @@ data class DashboardPreferences(
     val showQuickActions: Boolean = true,
     val showPersonBalances: Boolean = true,
     val showRecentTransactions: Boolean = true,
-    val hiddenPersonIds: Set<Long> = emptySet()
+    val hiddenPersonIds: Set<Long> = emptySet(),
+    val voiceCompanionEnabled: Boolean = false,
+    val voiceStyle: String = "NATURAL",
+    val voiceName: String = ""
 )
 
 @Singleton
@@ -38,6 +41,9 @@ class SessionManager @Inject constructor(
     private val keyShowBalances = booleanPreferencesKey("dash_show_balances")
     private val keyShowTx = booleanPreferencesKey("dash_show_tx")
     private val keyHiddenPersons = stringSetPreferencesKey("dash_hidden_persons")
+    private val keyVoiceCompanion = booleanPreferencesKey("voice_companion_enabled")
+    private val keyVoiceStyle = stringPreferencesKey("voice_style")
+    private val keyVoiceName = stringPreferencesKey("voice_name")
 
     suspend fun saveSession(account: AppAccount) {
         context.dataStore.edit { prefs ->
@@ -68,6 +74,9 @@ class SessionManager @Inject constructor(
             prefs[keyShowBalances] = dash.showPersonBalances
             prefs[keyShowTx] = dash.showRecentTransactions
             prefs[keyHiddenPersons] = dash.hiddenPersonIds.map { it.toString() }.toSet()
+            prefs[keyVoiceCompanion] = dash.voiceCompanionEnabled
+            prefs[keyVoiceStyle] = dash.voiceStyle
+            prefs[keyVoiceName] = dash.voiceName
         }
     }
 
@@ -79,7 +88,10 @@ class SessionManager @Inject constructor(
             showQuickActions = prefs[keyShowActions] ?: true,
             showPersonBalances = prefs[keyShowBalances] ?: true,
             showRecentTransactions = prefs[keyShowTx] ?: true,
-            hiddenPersonIds = hidden
+            hiddenPersonIds = hidden,
+            voiceCompanionEnabled = prefs[keyVoiceCompanion] ?: false,
+            voiceStyle = prefs[keyVoiceStyle] ?: "NATURAL",
+            voiceName = prefs[keyVoiceName] ?: ""
         )
     }
 

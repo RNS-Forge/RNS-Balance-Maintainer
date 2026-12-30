@@ -17,12 +17,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rns.balancemaintainer.data.model.SourcePerson
+import com.rns.balancemaintainer.ui.components.MascotMood
+import com.rns.balancemaintainer.ui.components.RnsAmbientBackground
+import com.rns.balancemaintainer.ui.components.RnsRingAnimatedMascot
+import com.rns.balancemaintainer.ui.components.isNightSleepTime
 import com.rns.balancemaintainer.data.model.TargetPerson
 import com.rns.balancemaintainer.ui.theme.*
 import com.rns.balancemaintainer.ui.viewmodel.RnsUiState
@@ -52,14 +57,73 @@ fun DashboardScreen(
         uiState.sourceSummaries.filter { it.person.id !in prefs.hiddenPersonIds }
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(OffWhiteSurface)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // Executive 2x2 KPI Grid
+    RnsAmbientBackground {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Gradient Hero Banner with Cartoon Banker Mascot
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(RoyalBlue, AccentBlue, Color(0xFF1E3A8A))
+                                )
+                            )
+                            .padding(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "RNS EXECUTIVE LEDGER",
+                                    color = PureWhite.copy(alpha = 0.8f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 1.sp
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = currency.format(uiState.totalMaintainedBalance),
+                                    color = PureWhite,
+                                    fontSize = 28.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "${uiState.masters.size} Master(s)  |  ${uiState.sourcePersons.size} Person(s)",
+                                    color = PureWhite.copy(alpha = 0.88f),
+                                    fontSize = 12.sp
+                                )
+                            }
+                            val heroMood = when {
+                                uiState.isLoading -> MascotMood.THINKING
+                                uiState.errorMessage != null -> MascotMood.ALERT
+                                isNightSleepTime() -> MascotMood.SLEEP
+                                else -> MascotMood.HAPPY
+                            }
+                            RnsRingAnimatedMascot(
+                                mood = heroMood,
+                                sizeDp = 94.dp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Executive 2x2 KPI Grid
         if (prefs.showKpiGrid) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -329,6 +393,7 @@ fun DashboardScreen(
                 }
             }
         }
+    }
     }
 }
 

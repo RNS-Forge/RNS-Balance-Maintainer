@@ -2,13 +2,18 @@ package com.rns.balancemaintainer.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -16,15 +21,23 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,6 +58,11 @@ import com.rns.balancemaintainer.data.model.SourcePersonSummary
 import com.rns.balancemaintainer.data.model.StockBalance
 import com.rns.balancemaintainer.data.model.StockInvestment
 import com.rns.balancemaintainer.data.model.TargetPerson
+import com.rns.balancemaintainer.ui.components.MascotMood
+import com.rns.balancemaintainer.ui.components.RnsRingAnimatedMascot
+import com.rns.balancemaintainer.ui.components.VoiceOption
+import com.rns.balancemaintainer.ui.components.VoiceStylePreset
+import com.rns.balancemaintainer.ui.components.isNightSleepTime
 import com.rns.balancemaintainer.ui.theme.*
 import com.rns.balancemaintainer.ui.viewmodel.AiChatMessage
 import com.rns.balancemaintainer.ui.viewmodel.RnsUiState
@@ -372,15 +390,42 @@ fun AiAssistantScreen(
     messages: List<AiChatMessage>,
     isLoading: Boolean,
     onSendPrompt: (String) -> Unit,
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    voiceEnabled: Boolean = false,
+    voiceStyle: String = VoiceStylePreset.NATURAL.id,
+    voiceName: String = "",
+    availableVoices: List<VoiceOption> = emptyList(),
+    isSpeaking: Boolean = false,
+    speakingLines: List<String> = emptyList(),
+    speakingLineIndex: Int = -1,
+    speakingWordStart: Int = -1,
+    speakingWordEnd: Int = -1,
+    onToggleVoice: (Boolean) -> Unit = {},
+    onSelectVoice: (String, String) -> Unit = { _, _ -> },
+    onPreviewVoice: (String, String) -> Unit = { _, _ -> },
+    onSpeakText: (String) -> Unit = {},
+    onStopSpeaking: () -> Unit = {}
 ) {
     var input by remember { mutableStateOf("") }
+    var showVoicePicker by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.size - 1)
         }
+    }
+
+    if (showVoicePicker) {
+        VoicePickerDialog(
+            currentStyle = voiceStyle,
+            currentVoiceName = voiceName,
+            availableVoices = availableVoices,
+            onSelectVoice = onSelectVoice,
+            onPreviewVoice = onPreviewVoice,
+            onStopSpeaking = onStopSpeaking,
+            onDismiss = { showVoicePicker = false }
+        )
     }
 
     Column(
@@ -391,6 +436,19 @@ fun AiAssistantScreen(
             .navigationBarsPadding()
             .imePadding()
     ) {
+        if (isSpeaking && speakingLines.isNotEmpty()) {
+            SpokenLinesTeleprompter(
+                lines = speakingLines,
+                activeIndex = speakingLineIndex,
+                activeWordStart = speakingWordStart,
+                activeWordEnd = speakingWordEnd,
+                onStopSpeaking = onStopSpeaking,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+
         Surface(color = PureWhite, modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
@@ -405,17 +463,61 @@ fun AiAssistantScreen(
                 } else {
                     Spacer(modifier = Modifier.width(8.dp))
                 }
-                Column {
+                val chatMood = when {
+                    isSpeaking -> MascotMood.SPEAKING
+                    isLoading -> MascotMood.THINKING
+                    isNightSleepTime() -> MascotMood.SLEEP
+                    messages.size > 1 -> MascotMood.HAPPY
+                    else -> MascotMood.GREET
+                }
+                RnsRingAnimatedMascot(
+                    mood = chatMood,
+                    sizeDp = 50.dp,
+                    ringTrackColor = LightBlueTint,
+                    ringSweepColor = RoyalBlue
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "RNS AI Assistant",
+                        text = "Jaya • RNS Banks",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = DeepNavy
                     )
                     Text(
-                        text = "Powered by Groq AI with live DB & platform context",
+                        text = when {
+                            isSpeaking -> "Jaya is speaking..."
+                            isLoading -> "Thinking..."
+                            else -> "Your friendly banker & balance maintainer"
+                        },
                         fontSize = 12.sp,
                         color = MutedSlate
+                    )
+                }
+                IconButton(onClick = { showVoicePicker = true }) {
+                    Icon(
+                        imageVector = Icons.Default.RecordVoiceOver,
+                        contentDescription = "Choose Voice",
+                        tint = RoyalBlue
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        if (isSpeaking) {
+                            onStopSpeaking()
+                        } else {
+                            onToggleVoice(!voiceEnabled)
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = when {
+                            isSpeaking -> Icons.Default.Stop
+                            voiceEnabled -> Icons.Default.VolumeUp
+                            else -> Icons.Default.VolumeOff
+                        },
+                        contentDescription = if (isSpeaking) "Stop speaking" else "Toggle auto voice",
+                        tint = if (voiceEnabled || isSpeaking) RoyalBlue else MutedSlate
                     )
                 }
             }
@@ -464,6 +566,26 @@ fun AiAssistantScreen(
                                     horizontalArrangement = Arrangement.End
                                 ) {
                                     TextButton(
+                                        onClick = { onSpeakText(msg.text) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.VolumeUp,
+                                            contentDescription = "Listen",
+                                            tint = RoyalBlue,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Listen",
+                                            color = RoyalBlue,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    TextButton(
                                         onClick = {
                                             clipboardManager.setText(AnnotatedString(msg.text))
                                             copied = true
@@ -500,6 +622,19 @@ fun AiAssistantScreen(
                     )
                 }
             }
+        }
+
+        if (isSpeaking && speakingLines.isNotEmpty()) {
+            SpokenLinesTeleprompter(
+                lines = speakingLines,
+                activeIndex = speakingLineIndex,
+                activeWordStart = speakingWordStart,
+                activeWordEnd = speakingWordEnd,
+                onStopSpeaking = onStopSpeaking,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
         }
 
         Surface(color = PureWhite, modifier = Modifier.fillMaxWidth()) {
@@ -541,19 +676,21 @@ private fun formatAiMarkdown(raw: String): AnnotatedString {
     return buildAnnotatedString {
         lines.forEachIndexed { lineIdx, rawLine ->
             val trimmed = rawLine.trimStart()
-            val isHeading = trimmed.startsWith("### ") || trimmed.startsWith("## ") || trimmed.startsWith("# ")
+            val headingMatch = Regex("^#{1,6}\\s*(.*)$").find(trimmed)
+            val isHeading = headingMatch != null
             val cleanLine = when {
-                trimmed.startsWith("### ") -> trimmed.removePrefix("### ")
-                trimmed.startsWith("## ") -> trimmed.removePrefix("## ")
-                trimmed.startsWith("# ") -> trimmed.removePrefix("# ")
+                headingMatch != null -> headingMatch.groupValues[1]
+                trimmed.matches(Regex("^[-*_]{3,}$")) -> ""
                 trimmed.startsWith("* ") -> "• " + trimmed.removePrefix("* ")
                 trimmed.startsWith("- ") -> "• " + trimmed.removePrefix("- ")
                 else -> rawLine
             }
+                .replace("`", "")
+                .replace("__", "")
 
             if (isHeading) {
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = RoyalBlue)) {
-                    appendBoldSegments(cleanLine.replace("**", ""))
+                    appendBoldSegments(cleanLine.replace("**", "").replace("*", ""))
                 }
             } else {
                 appendBoldSegments(cleanLine)
@@ -571,19 +708,19 @@ private fun AnnotatedString.Builder.appendBoldSegments(text: String) {
     while (cursor < text.length) {
         val start = text.indexOf("**", cursor)
         if (start == -1) {
-            append(text.substring(cursor))
+            append(text.substring(cursor).replace("*", ""))
             break
         }
         val end = text.indexOf("**", start + 2)
         if (end == -1) {
-            append(text.substring(cursor))
+            append(text.substring(cursor).replace("**", "").replace("*", ""))
             break
         }
         if (start > cursor) {
-            append(text.substring(cursor, start))
+            append(text.substring(cursor, start).replace("*", ""))
         }
         withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-            append(text.substring(start + 2, end))
+            append(text.substring(start + 2, end).replace("*", ""))
         }
         cursor = end + 2
     }
@@ -1656,12 +1793,31 @@ fun SettingsScreen(
     onTogglePersonOnDashboard: (Long) -> Unit,
     onClearAllData: () -> Unit,
     onLogout: () -> Unit,
-    onDismissStatus: () -> Unit
+    onDismissStatus: () -> Unit,
+    availableVoices: List<VoiceOption> = emptyList(),
+    onPreviewVoice: (String, String) -> Unit = { _, _ -> },
+    onStopSpeaking: () -> Unit = {}
 ) {
     val user = uiState.currentUser ?: return
     var displayNameInput by remember(user.displayName) { mutableStateOf(user.displayName) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
+    var showVoicePicker by remember { mutableStateOf(false) }
+
+    if (showVoicePicker) {
+        val dash = uiState.dashboardPrefs
+        VoicePickerDialog(
+            currentStyle = dash.voiceStyle,
+            currentVoiceName = dash.voiceName,
+            availableVoices = availableVoices,
+            onSelectVoice = { style, vName ->
+                onUpdateDashboardPrefs { it.copy(voiceStyle = style, voiceName = vName) }
+            },
+            onPreviewVoice = onPreviewVoice,
+            onStopSpeaking = onStopSpeaking,
+            onDismiss = { showVoicePicker = false }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -1769,6 +1925,55 @@ fun SettingsScreen(
                     }
                     DashboardToggleRow("Recent Transactions", dashPrefs.showRecentTransactions) { checked ->
                         onUpdateDashboardPrefs { it.copy(showRecentTransactions = checked) }
+                    }
+                    HorizontalDivider(color = BorderSlate, modifier = Modifier.padding(vertical = 4.dp))
+                    DashboardToggleRow("Voice Companion (Mic & Speaker)", dashPrefs.voiceCompanionEnabled) { checked ->
+                        onUpdateDashboardPrefs { it.copy(voiceCompanionEnabled = checked) }
+                    }
+
+                    val activePreset = VoiceStylePreset.fromId(dashPrefs.voiceStyle)
+                    val activeVoiceLabel = if (dashPrefs.voiceName.isNotBlank()) {
+                        availableVoices.firstOrNull { it.name == dashPrefs.voiceName }?.label ?: "Custom Device Voice"
+                    } else {
+                        activePreset.label
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Chat & Companion Voice",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = DeepNavy
+                            )
+                            Text(
+                                text = activeVoiceLabel,
+                                fontSize = 12.sp,
+                                color = RoyalBlue
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = { onPreviewVoice(dashPrefs.voiceStyle, dashPrefs.voiceName) }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Test voice",
+                                    tint = RoyalBlue
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { showVoicePicker = true },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Choose", fontSize = 12.sp, color = RoyalBlue)
+                            }
+                        }
                     }
 
                     if (uiState.sourcePersons.isNotEmpty()) {
@@ -1921,5 +2126,508 @@ private fun DashboardToggleRow(
                 checkedTrackColor = RoyalBlue
             )
         )
+    }
+}
+
+@Composable
+fun VoicePickerDialog(
+    currentStyle: String,
+    currentVoiceName: String,
+    availableVoices: List<VoiceOption>,
+    onSelectVoice: (styleId: String, voiceName: String) -> Unit,
+    onPreviewVoice: (styleId: String, voiceName: String) -> Unit,
+    onStopSpeaking: () -> Unit = {},
+    onDismiss: () -> Unit
+) {
+    val closeDialog = {
+        onStopSpeaking()
+        onDismiss()
+    }
+    AlertDialog(
+        onDismissRequest = closeDialog,
+        containerColor = PureWhite,
+        title = {
+            Column {
+                Text(
+                    text = "Choose Chat Voice",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DeepNavy
+                )
+                Text(
+                    text = "Tap any style or device voice, or press play to preview",
+                    fontSize = 12.sp,
+                    color = MutedSlate
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Voice Styles",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = RoyalBlue
+                )
+                VoiceStylePreset.entries.forEach { preset ->
+                    val isSelected = currentVoiceName.isBlank() && currentStyle == preset.id
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSelected) LightBlueTint else OffWhiteSurface,
+                        border = BorderStroke(1.dp, if (isSelected) RoyalBlue else BorderSlate),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSelectVoice(preset.id, "")
+                                onPreviewVoice(preset.id, "")
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = preset.label,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = DeepNavy
+                                )
+                                Text(
+                                    text = preset.description,
+                                    fontSize = 11.sp,
+                                    color = MutedSlate
+                                )
+                            }
+                            IconButton(
+                                onClick = { onPreviewVoice(preset.id, "") },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Preview ${preset.label}",
+                                    tint = RoyalBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (availableVoices.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Device Voices (${availableVoices.size} available)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = RoyalBlue
+                    )
+                    availableVoices.take(20).forEach { voice ->
+                        val isSelected = currentVoiceName == voice.name
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelected) LightBlueTint else OffWhiteSurface,
+                            border = BorderStroke(1.dp, if (isSelected) RoyalBlue else BorderSlate),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectVoice(currentStyle, voice.name)
+                                    onPreviewVoice(currentStyle, voice.name)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = voice.label,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = DeepNavy
+                                    )
+                                    Text(
+                                        text = voice.qualityLabel,
+                                        fontSize = 11.sp,
+                                        color = MutedSlate
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onPreviewVoice(currentStyle, voice.name) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = "Preview ${voice.label}",
+                                        tint = RoyalBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = closeDialog) {
+                Text("Done", color = RoyalBlue, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    )
+}
+
+@Composable
+fun SpokenLinesTeleprompter(
+    lines: List<String>,
+    activeIndex: Int,
+    activeWordStart: Int = -1,
+    activeWordEnd: Int = -1,
+    onStopSpeaking: () -> Unit,
+    modifier: Modifier = Modifier,
+    maxHeightDp: Int = 140
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(activeIndex, lines.size) {
+        if (activeIndex in lines.indices) {
+            listState.animateScrollToItem(activeIndex)
+        }
+    }
+
+    Surface(
+        color = PureWhite,
+        border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(12.dp),
+        shadowElevation = 4.dp,
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.VolumeUp,
+                        contentDescription = null,
+                        tint = RoyalBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Jaya Speaking",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = RoyalBlue
+                    )
+                }
+                TextButton(
+                    onClick = onStopSpeaking,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(26.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Stop,
+                        contentDescription = "Stop",
+                        tint = ErrorRed,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Stop", fontSize = 11.sp, color = ErrorRed, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeightDp.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                itemsIndexed(lines) { index, line ->
+                    val isActive = index == activeIndex
+                    val annotatedLine = buildAnnotatedString {
+                        if (isActive && activeWordStart in 0 until line.length && activeWordEnd > activeWordStart) {
+                            val safeEnd = activeWordEnd.coerceAtMost(line.length)
+                            if (activeWordStart > 0) {
+                                append(line.substring(0, activeWordStart))
+                            }
+                            withStyle(
+                                SpanStyle(
+                                    background = RoyalBlue,
+                                    color = PureWhite,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            ) {
+                                append(line.substring(activeWordStart, safeEnd))
+                            }
+                            if (safeEnd < line.length) {
+                                append(line.substring(safeEnd))
+                            }
+                        } else {
+                            append(line)
+                        }
+                    }
+                    Surface(
+                        color = if (isActive) LightBlueTint else PureWhite,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = annotatedLine,
+                            fontSize = if (isActive) 13.5.sp else 12.5.sp,
+                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isActive) DeepNavy else MutedSlate,
+                            lineHeight = 20.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LiveJayaScreen(
+    isListening: Boolean,
+    isSpeaking: Boolean,
+    isThinking: Boolean,
+    speakingLines: List<String>,
+    speakingLineIndex: Int,
+    speakingWordStart: Int = -1,
+    speakingWordEnd: Int = -1,
+    lastReplyText: String,
+    lastUserText: String,
+    continuousTalk: Boolean,
+    voiceStyle: String,
+    voiceName: String,
+    availableVoices: List<VoiceOption>,
+    onToggleContinuousTalk: (Boolean) -> Unit,
+    onMicTap: () -> Unit,
+    onStopSpeaking: () -> Unit,
+    onSelectVoice: (String, String) -> Unit,
+    onPreviewVoice: (String, String) -> Unit,
+    onClose: () -> Unit
+) {
+    var showVoicePicker by remember { mutableStateOf(false) }
+
+    if (showVoicePicker) {
+        VoicePickerDialog(
+            currentStyle = voiceStyle,
+            currentVoiceName = voiceName,
+            availableVoices = availableVoices,
+            onSelectVoice = onSelectVoice,
+            onPreviewVoice = onPreviewVoice,
+            onStopSpeaking = onStopSpeaking,
+            onDismiss = { showVoicePicker = false }
+        )
+    }
+
+    val mood = when {
+        isListening -> MascotMood.LISTENING
+        isSpeaking -> MascotMood.SPEAKING
+        isThinking -> MascotMood.THINKING
+        else -> MascotMood.GREET
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(OffWhiteSurface)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text(
+                    text = "Jaya • Live Banker",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DeepNavy
+                )
+                Text(
+                    text = "RNS Banks • Friendly Live Assistant",
+                    fontSize = 12.sp,
+                    color = MutedSlate
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { showVoicePicker = true }) {
+                    Icon(
+                        imageVector = Icons.Default.RecordVoiceOver,
+                        contentDescription = "Choose Voice",
+                        tint = RoyalBlue
+                    )
+                }
+                IconButton(onClick = {
+                    onStopSpeaking()
+                    onClose()
+                }) {
+                    Icon(
+                        imageVector = Icons.Default.CallEnd,
+                        contentDescription = "End Live Talk",
+                        tint = ErrorRed
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        RnsRingAnimatedMascot(
+            mood = mood,
+            sizeDp = 156.dp,
+            ringTrackColor = LightBlueTint,
+            ringSweepColor = if (isListening) ErrorRed else RoyalBlue
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Surface(
+            color = when {
+                isListening -> ErrorRed.copy(alpha = 0.12f)
+                isSpeaking -> LightBlueTint
+                else -> PureWhite
+            },
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, if (isListening) ErrorRed else RoyalBlue.copy(alpha = 0.35f))
+        ) {
+            Text(
+                text = when {
+                    isListening -> "Jaya is listening to you..."
+                    isThinking -> "Jaya is checking your RNS Banks data..."
+                    isSpeaking -> "Jaya is speaking (tap mic to interrupt)"
+                    else -> "Tap the mic to talk with Jaya"
+                },
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isListening) ErrorRed else RoyalBlue,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        }
+
+        if (lastUserText.isNotBlank()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "You: \"$lastUserText\"",
+                fontSize = 12.sp,
+                color = MutedSlate,
+                maxLines = 2
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            if (isSpeaking && speakingLines.isNotEmpty()) {
+                SpokenLinesTeleprompter(
+                    lines = speakingLines,
+                    activeIndex = speakingLineIndex,
+                    activeWordStart = speakingWordStart,
+                    activeWordEnd = speakingWordEnd,
+                    onStopSpeaking = onStopSpeaking,
+                    maxHeightDp = 320,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Surface(
+                    color = PureWhite,
+                    border = BorderStroke(1.dp, BorderSlate),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = formatAiMarkdown(
+                                lastReplyText.ifBlank {
+                                    "Hi! I am your friend Jaya, working as a banker and maintainer in RNS Banks. How can I help you today?"
+                                }
+                            ),
+                            fontSize = 15.sp,
+                            lineHeight = 22.sp,
+                            color = DeepNavy
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(
+                    checked = continuousTalk,
+                    onCheckedChange = onToggleContinuousTalk,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = PureWhite,
+                        checkedTrackColor = RoyalBlue
+                    )
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Live Auto-Listen", fontSize = 13.sp, color = DeepNavy)
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = when {
+                    isSpeaking -> ErrorRed
+                    isListening -> ErrorRed
+                    else -> RoyalBlue
+                },
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .size(64.dp)
+                    .clickable {
+                        if (isSpeaking) {
+                            onStopSpeaking()
+                        } else {
+                            onMicTap()
+                        }
+                    }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = when {
+                            isSpeaking -> Icons.Default.Stop
+                            isListening -> Icons.Default.MicOff
+                            else -> Icons.Default.Mic
+                        },
+                        contentDescription = "Talk to Jaya",
+                        tint = PureWhite,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+        }
     }
 }

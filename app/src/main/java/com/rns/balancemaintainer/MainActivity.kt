@@ -1,23 +1,20 @@
 package com.rns.balancemaintainer
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.core.content.ContextCompat
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -29,6 +26,7 @@ import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -38,17 +36,29 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.rns.balancemaintainer.ui.components.BankingLoadingOverlay
+import com.rns.balancemaintainer.ui.components.MascotMood
+import com.rns.balancemaintainer.ui.components.RnsBankerCharacter
+import com.rns.balancemaintainer.ui.components.RnsRingAnimatedMascot
+import com.rns.balancemaintainer.ui.components.VoiceCompanionManager
+import com.rns.balancemaintainer.ui.components.VoiceOption
+import com.rns.balancemaintainer.ui.components.isNightSleepTime
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import com.rns.balancemaintainer.ui.screens.AiAssistantScreen
 import com.rns.balancemaintainer.ui.screens.AuthScreen
 import com.rns.balancemaintainer.ui.screens.DashboardScreen
+import com.rns.balancemaintainer.ui.screens.LiveJayaScreen
 import com.rns.balancemaintainer.ui.screens.MasterFormDialog
 import com.rns.balancemaintainer.ui.screens.MasterTab
 import com.rns.balancemaintainer.ui.screens.MasterWorkspaceScreen
@@ -56,6 +66,7 @@ import com.rns.balancemaintainer.ui.screens.SettingsScreen
 import com.rns.balancemaintainer.ui.screens.StockInvestedScreen
 import com.rns.balancemaintainer.ui.theme.BorderSlate
 import com.rns.balancemaintainer.ui.theme.DeepNavy
+import com.rns.balancemaintainer.ui.theme.ErrorRed
 import com.rns.balancemaintainer.ui.theme.LightBlueTint
 import com.rns.balancemaintainer.ui.theme.MutedSlate
 import com.rns.balancemaintainer.ui.theme.PureWhite
@@ -116,15 +127,256 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
     var selectedMasterTab by remember { mutableStateOf(MasterTab.PERSONS) }
     var showAddMasterDialog by remember { mutableStateOf(false) }
     var showAiSheet by remember { mutableStateOf(false) }
+    var showLiveJayaScreen by remember { mutableStateOf(false) }
     var fabMenuExpanded by remember { mutableStateOf(false) }
     var addTriggerCount by remember { mutableStateOf(0) }
+
+    val context = LocalContext.current
+    var isListening by remember { mutableStateOf(false) }
+    var isSpeaking by remember { mutableStateOf(false) }
+    var speakingLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var speakingLineIndex by remember { mutableStateOf(-1) }
+    var speakingWordStart by remember { mutableStateOf(-1) }
+    var speakingWordEnd by remember { mutableStateOf(-1) }
+    var liveContinuousTalk by remember { mutableStateOf(true) }
+    var liveLastUserText by remember { mutableStateOf("") }
+    var liveLastReplyText by remember { mutableStateOf("") }
+    var mascotTapCount by remember { mutableStateOf(0) }
+    var mascotTapJob by remember { mutableStateOf<Job?>(null) }
+    var companionBubble by remember { mutableStateOf<String?>(null) }
+    var mascotOffsetX by remember { mutableStateOf(16f) }
+    var mascotOffsetY by remember { mutableStateOf(0f) }
+    var lastInteractionMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    var isIdleSleeping by remember { mutableStateOf(false) }
+    var isGreeting by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        delay(3500)
+        isGreeting = false
+    }
+
+    LaunchedEffect(lastInteractionMillis) {
+        isIdleSleeping = false
+        delay(5 * 60 * 1000L) // 5 minutes inactivity -> sleep
+        isIdleSleeping = true
+    }
+
+    fun markActive() {
+        lastInteractionMillis = System.currentTimeMillis()
+        isIdleSleeping = false
+    }
+
+    lateinit var voiceManager: VoiceCompanionManager
+    fun handleVoiceCommand(spokenText: String) {
+        liveLastUserText = spokenText
+        val lower = spokenText.lowercase()
+        when {
+            !showLiveJayaScreen && "dashboard" in lower -> {
+                currentSection = AppSection.DASHBOARD
+                val msg = "Opening Dashboard now!"
+                companionBubble = msg
+                liveLastReplyText = msg
+                voiceManager.speak(msg)
+            }
+            !showLiveJayaScreen && "settings" in lower -> {
+                currentSection = AppSection.SETTINGS
+                val msg = "Opening Settings!"
+                companionBubble = msg
+                liveLastReplyText = msg
+                voiceManager.speak(msg)
+            }
+            !showLiveJayaScreen && ("stock" in lower || "invest" in lower) -> {
+                currentSection = AppSection.STOCK_INVESTED
+                val msg = "Opening Stock Investments!"
+                companionBubble = msg
+                liveLastReplyText = msg
+                voiceManager.speak(msg)
+            }
+            !showLiveJayaScreen && "add master" in lower -> {
+                showAddMasterDialog = true
+                val msg = "Sure! Let's add a new Master."
+                companionBubble = msg
+                liveLastReplyText = msg
+                voiceManager.speak(msg)
+            }
+            !showLiveJayaScreen && ("refresh" in lower || "sync" in lower) -> {
+                viewModel.refreshAll()
+                val msg = "Refreshing your ledger from Supabase!"
+                companionBubble = msg
+                liveLastReplyText = msg
+                voiceManager.speak(msg)
+            }
+            !showLiveJayaScreen && lower.startsWith("open ") -> {
+                val query = lower.removePrefix("open ").trim()
+                val matched = uiState.masters.find { it.name.lowercase().contains(query) }
+                if (matched != null) {
+                    viewModel.selectMaster(matched.id)
+                    selectedMasterTab = MasterTab.PERSONS
+                    currentSection = AppSection.MASTER_WORKSPACE
+                    val msg = "Opening Master ${matched.name}!"
+                    companionBubble = msg
+                    liveLastReplyText = msg
+                    voiceManager.speak(msg)
+                } else {
+                    companionBubble = "Asking Jaya..."
+                    viewModel.sendAiPrompt(spokenText) { reply ->
+                        companionBubble = reply.take(140)
+                        liveLastReplyText = reply
+                        voiceManager.speak(reply)
+                    }
+                }
+            }
+            else -> {
+                companionBubble = "Thinking..."
+                viewModel.sendAiPrompt(spokenText) { reply ->
+                    companionBubble = reply.take(140)
+                    liveLastReplyText = reply
+                    voiceManager.speak(reply)
+                }
+            }
+        }
+    }
+
+    var availableVoices by remember { mutableStateOf<List<VoiceOption>>(emptyList()) }
+
+    voiceManager = remember {
+        VoiceCompanionManager(
+            context = context,
+            onListeningChanged = { isListening = it },
+            onSpeakingChanged = { isSpeaking = it },
+            onResultText = { text -> handleVoiceCommand(text) },
+            onErrorText = { err -> companionBubble = err },
+            onVoicesLoaded = { voices -> availableVoices = voices },
+            onSpeakingLinesChanged = { lines, idx ->
+                speakingLines = lines
+                speakingLineIndex = idx
+            },
+            onSpeakingWordChanged = { lineIdx, start, end ->
+                if (lineIdx >= 0) speakingLineIndex = lineIdx
+                speakingWordStart = start
+                speakingWordEnd = end
+            },
+            onSpeechCompleted = {
+                if (showLiveJayaScreen && liveContinuousTalk) {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        voiceManager.startListening()
+                    }
+                }
+            }
+        )
+    }
+    LaunchedEffect(uiState.dashboardPrefs.voiceStyle, uiState.dashboardPrefs.voiceName) {
+        voiceManager.applyVoiceSettings(
+            uiState.dashboardPrefs.voiceStyle,
+            uiState.dashboardPrefs.voiceName
+        )
+    }
+    DisposableEffect(Unit) {
+        onDispose { voiceManager.release() }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            voiceManager.startListening()
+        } else {
+            companionBubble = "Microphone permission is needed for voice commands."
+        }
+    }
+
+    LaunchedEffect(showLiveJayaScreen) {
+        if (showLiveJayaScreen) {
+            val intro = "Hi! I am your friend Jaya, working as a banker and maintainer in RNS Banks. How can I help you today?"
+            liveLastReplyText = intro
+            voiceManager.speak(intro)
+        }
+    }
+
+    if (showLiveJayaScreen) {
+        LiveJayaScreen(
+            isListening = isListening,
+            isSpeaking = isSpeaking,
+            isThinking = uiState.isAiLoading,
+            speakingLines = speakingLines,
+            speakingLineIndex = speakingLineIndex,
+            speakingWordStart = speakingWordStart,
+            speakingWordEnd = speakingWordEnd,
+            lastReplyText = liveLastReplyText,
+            lastUserText = liveLastUserText,
+            continuousTalk = liveContinuousTalk,
+            voiceStyle = uiState.dashboardPrefs.voiceStyle,
+            voiceName = uiState.dashboardPrefs.voiceName,
+            availableVoices = availableVoices,
+            onToggleContinuousTalk = { liveContinuousTalk = it },
+            onMicTap = {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    if (isListening) voiceManager.stopListening() else voiceManager.startListening()
+                } else {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            },
+            onStopSpeaking = { voiceManager.stopSpeaking() },
+            onSelectVoice = { style, vName ->
+                viewModel.updateDashboardPrefs { it.copy(voiceStyle = style, voiceName = vName) }
+            },
+            onPreviewVoice = { style, vName -> voiceManager.previewVoice(style, vName) },
+            onClose = {
+                voiceManager.stopListening()
+                voiceManager.stopSpeaking()
+                showLiveJayaScreen = false
+            }
+        )
+        return
+    }
 
     if (showAiSheet) {
         AiAssistantScreen(
             messages = uiState.aiMessages,
             isLoading = uiState.isAiLoading,
-            onSendPrompt = viewModel::sendAiPrompt,
-            onBack = { showAiSheet = false }
+            onSendPrompt = { prompt ->
+                viewModel.sendAiPrompt(prompt) { reply ->
+                    if (uiState.dashboardPrefs.voiceCompanionEnabled) {
+                        voiceManager.speak(reply)
+                    }
+                }
+            },
+            onBack = {
+                voiceManager.stopSpeaking()
+                showAiSheet = false
+            },
+            voiceEnabled = uiState.dashboardPrefs.voiceCompanionEnabled,
+            voiceStyle = uiState.dashboardPrefs.voiceStyle,
+            voiceName = uiState.dashboardPrefs.voiceName,
+            availableVoices = availableVoices,
+            isSpeaking = isSpeaking,
+            speakingLines = speakingLines,
+            speakingLineIndex = speakingLineIndex,
+            speakingWordStart = speakingWordStart,
+            speakingWordEnd = speakingWordEnd,
+            onToggleVoice = { enabled ->
+                viewModel.updateDashboardPrefs { it.copy(voiceCompanionEnabled = enabled) }
+            },
+            onSelectVoice = { style, vName ->
+                viewModel.updateDashboardPrefs { it.copy(voiceStyle = style, voiceName = vName) }
+            },
+            onPreviewVoice = { style, vName ->
+                voiceManager.previewVoice(style, vName)
+            },
+            onSpeakText = { text ->
+                voiceManager.speak(text)
+            },
+            onStopSpeaking = {
+                voiceManager.stopSpeaking()
+            }
         )
         return
     }
@@ -352,7 +604,11 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
                 )
             }
         ) { padding ->
-            Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+            BoxWithConstraints(modifier = Modifier.padding(padding).fillMaxSize()) {
+                val density = LocalDensity.current
+                val maxDragX = with(density) { (maxWidth - 76.dp).toPx().coerceAtLeast(0f) }
+                val minDragY = with(density) { -(maxHeight - 90.dp).toPx().coerceAtLeast(0f) }
+                Column(modifier = Modifier.fillMaxSize()) {
                 if (uiState.errorMessage != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
@@ -439,8 +695,137 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
                             onTogglePersonOnDashboard = viewModel::togglePersonOnDashboard,
                             onClearAllData = viewModel::clearAllUserData,
                             onLogout = viewModel::logout,
-                            onDismissStatus = viewModel::clearStatus
+                            onDismissStatus = viewModel::clearStatus,
+                            availableVoices = availableVoices,
+                            onPreviewVoice = { style, vName ->
+                                voiceManager.previewVoice(style, vName)
+                            },
+                            onStopSpeaking = {
+                                voiceManager.stopSpeaking()
+                            }
                         )
+                    }
+
+                    // Floating Interactive Banking Assistant Companion (all 12 reactions + 5-min idle & night sleep)
+                    val mascotMood = when {
+                        isListening -> MascotMood.LISTENING
+                        isSpeaking -> MascotMood.SPEAKING
+                        uiState.isLoading || uiState.isAiLoading -> MascotMood.THINKING
+                        uiState.errorMessage != null -> MascotMood.SORRY
+                        uiState.statusMessage != null -> MascotMood.SUCCESS
+                        isIdleSleeping || isNightSleepTime() -> MascotMood.SLEEP
+                        currentSection == AppSection.SETTINGS -> MascotMood.PRIVACY
+                        isGreeting -> MascotMood.GREET
+                        companionBubble != null -> MascotMood.HAPPY
+                        else -> MascotMood.IDLE
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.Start,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .offset { IntOffset(mascotOffsetX.roundToInt(), mascotOffsetY.roundToInt()) }
+                            .padding(bottom = 16.dp)
+                            .pointerInput(maxDragX, minDragY) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    markActive()
+                                    mascotOffsetX = (mascotOffsetX + dragAmount.x).coerceIn(0f, maxDragX)
+                                    mascotOffsetY = (mascotOffsetY + dragAmount.y).coerceIn(minDragY, 0f)
+                                }
+                            }
+                    ) {
+                        if (companionBubble != null) {
+                            Surface(
+                                color = PureWhite,
+                                border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.4f)),
+                                shape = RoundedCornerShape(12.dp),
+                                shadowElevation = 6.dp,
+                                modifier = Modifier
+                                    .widthIn(max = 220.dp)
+                                    .padding(bottom = 6.dp)
+                                    .clickable {
+                                        markActive()
+                                        companionBubble = null
+                                    }
+                            ) {
+                                Text(
+                                    text = companionBubble ?: "",
+                                    color = DeepNavy,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(36.dp),
+                            color = PureWhite,
+                            border = BorderStroke(1.5.dp, RoyalBlue.copy(alpha = 0.45f)),
+                            shadowElevation = 8.dp,
+                            modifier = Modifier.clickable {
+                                markActive()
+                                val wasSpeaking = isSpeaking
+                                if (wasSpeaking) {
+                                    voiceManager.stopSpeaking()
+                                    companionBubble = null
+                                }
+                                mascotTapCount += 1
+                                mascotTapJob?.cancel()
+                                if (mascotTapCount >= 3) {
+                                    mascotTapCount = 0
+                                    voiceManager.stopSpeaking()
+                                    voiceManager.stopListening()
+                                    showLiveJayaScreen = true
+                                } else {
+                                    val shouldTriggerSingleTap = !wasSpeaking
+                                    mascotTapJob = scope.launch {
+                                        delay(340L)
+                                        val count = mascotTapCount
+                                        mascotTapCount = 0
+                                        if (count == 1 && shouldTriggerSingleTap) {
+                                            if (uiState.dashboardPrefs.voiceCompanionEnabled) {
+                                                val granted = ContextCompat.checkSelfPermission(
+                                                    context,
+                                                    Manifest.permission.RECORD_AUDIO
+                                                ) == PackageManager.PERMISSION_GRANTED
+                                                if (granted) {
+                                                    if (isListening) voiceManager.stopListening() else voiceManager.startListening()
+                                                } else {
+                                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                }
+                                            } else {
+                                                showAiSheet = true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        ) {
+                            Box(contentAlignment = Alignment.BottomEnd, modifier = Modifier.padding(4.dp)) {
+                                RnsRingAnimatedMascot(
+                                    mood = mascotMood,
+                                    sizeDp = 62.dp,
+                                    ringTrackColor = LightBlueTint,
+                                    ringSweepColor = RoyalBlue
+                                )
+                                if (uiState.dashboardPrefs.voiceCompanionEnabled) {
+                                    Surface(
+                                        color = if (isListening) ErrorRed else RoyalBlue,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.size(22.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Mic,
+                                                contentDescription = "Voice",
+                                                tint = PureWhite,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // Single + Speed-Dial button; clicking it reveals RNS AI and Add options
@@ -546,6 +931,7 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
                     }
                 }
             }
+            }
         }
     }
 
@@ -563,104 +949,5 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
 
     if (uiState.isLoading) {
         BankingLoadingOverlay()
-    }
-}
-
-@Composable
-private fun BankingLoadingOverlay() {
-    val infiniteTransition = rememberInfiniteTransition(label = "banking_loader")
-    val sweepRotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "rotation"
-    )
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse"
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DeepNavy.copy(alpha = 0.35f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = PureWhite),
-            border = BorderStroke(1.5.dp, RoyalBlue.copy(alpha = 0.3f)),
-            shape = RoundedCornerShape(18.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
-            modifier = Modifier.width(240.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 26.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(84.dp)
-                ) {
-                    Canvas(modifier = Modifier.size(84.dp)) {
-                        drawArc(
-                            color = LightBlueTint,
-                            startAngle = 0f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                        drawArc(
-                            color = RoyalBlue,
-                            startAngle = sweepRotation,
-                            sweepAngle = 110f,
-                            useCenter = false,
-                            style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                    }
-                    Surface(
-                        color = LightBlueTint,
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier
-                            .size(54.dp)
-                            .scale(pulseScale)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.AccountBalance,
-                                contentDescription = "Banking Sync",
-                                tint = RoyalBlue,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = "Updating Ledger",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = DeepNavy
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Syncing securely with database...",
-                    fontSize = 12.sp,
-                    color = MutedSlate
-                )
-            }
-        }
     }
 }

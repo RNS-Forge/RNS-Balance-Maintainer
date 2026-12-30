@@ -103,6 +103,9 @@ dependencies {
     // DataStore
     implementation("androidx.datastore:datastore-preferences:1.0.0")
 
+    // Lottie Animations (for Banking Assistant character)
+    implementation("com.airbnb.android:lottie-compose:6.4.0")
+
     // Supabase & Ktor
     implementation(platform("io.github.jan-tennert.supabase:bom:2.4.0"))
     implementation("io.github.jan-tennert.supabase:postgrest-kt")

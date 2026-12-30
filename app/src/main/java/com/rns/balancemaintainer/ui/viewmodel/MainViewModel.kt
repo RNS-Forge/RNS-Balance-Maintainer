@@ -40,7 +40,7 @@ data class RnsUiState(
     val aiMessages: List<AiChatMessage> = listOf(
         AiChatMessage(
             isUser = false,
-            text = "RNS AI Assistant ready. Ask about your maintained balances, source persons, target bank transfers, or stock balances."
+            text = "Hi! I am your friend Jaya, working as a banker and maintainer in RNS Banks. Ask me about your maintained balances, source persons, target bank transfers, or stock balances!"
         )
     ),
     val isAiLoading: Boolean = false
@@ -659,7 +659,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun sendAiPrompt(prompt: String) {
+    fun sendAiPrompt(prompt: String, onReply: ((String) -> Unit)? = null) {
         if (prompt.isBlank()) return
         val state = _uiState.value
         val activeMaster = state.masters.find { it.id == state.selectedMasterId }
@@ -717,6 +717,7 @@ class MainViewModel @Inject constructor(
                     isAiLoading = false
                 )
             }
+            onReply?.invoke(reply)
         }
     }
 }
