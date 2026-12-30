@@ -128,6 +128,15 @@ class RnsRepository @Inject constructor(
         postgrest["rns_transactions"].insert(tx)
     }
 
+    suspend fun updateTransactionPaymentByRef(
+        txnRef: String,
+        update: BalanceTransactionPaymentUpdate
+    ): Result<Unit> = runCatching {
+        postgrest["rns_transactions"].update(update) {
+            filter { eq("txn_ref", txnRef) }
+        }
+    }
+
     suspend fun updateTransaction(id: Long, update: BalanceTransactionUpdate): Result<Unit> = runCatching {
         postgrest["rns_transactions"].update(update) {
             filter { eq("id", id) }

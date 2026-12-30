@@ -10,9 +10,11 @@ create table if not exists public.rns_masters (
     name text not null,
     bank_account text,
     bank_name text,
+    upi_id text,
     created_at bigint not null
 );
 
+alter table public.rns_masters add column if not exists upi_id text;
 create index if not exists idx_rns_masters_owner on public.rns_masters (owner_email);
 
 -- 1. Persons (people inside a Master whose money you maintain)
@@ -25,6 +27,7 @@ create table if not exists public.rns_source_persons (
     bank_name text,
     account_number text,
     ifsc_or_routing text,
+    upi_id text,
     notes text,
     created_at bigint not null
 );
@@ -33,6 +36,7 @@ alter table public.rns_source_persons add column if not exists master_id bigint 
 alter table public.rns_source_persons add column if not exists bank_name text;
 alter table public.rns_source_persons add column if not exists account_number text;
 alter table public.rns_source_persons add column if not exists ifsc_or_routing text;
+alter table public.rns_source_persons add column if not exists upi_id text;
 
 create index if not exists idx_rns_source_owner on public.rns_source_persons (owner_email);
 create index if not exists idx_rns_source_master on public.rns_source_persons (master_id);
@@ -61,11 +65,20 @@ create table if not exists public.rns_transactions (
     type text not null check (type in ('RECEIVED', 'SENT')),
     amount double precision not null,
     note text,
+    txn_ref text,
+    upi_txn_id text,
+    approval_ref text,
+    payment_status text not null default 'MANUAL',
     created_at bigint not null
 );
 
 alter table public.rns_transactions add column if not exists master_id bigint references public.rns_masters(id) on delete cascade;
 alter table public.rns_transactions add column if not exists bank_name text;
+alter table public.rns_transactions add column if not exists txn_ref text;
+alter table public.rns_transactions add column if not exists upi_txn_id text;
+alter table public.rns_transactions add column if not exists approval_ref text;
+alter table public.rns_transactions add column if not exists payment_status text not null default 'MANUAL';
+create unique index if not exists idx_rns_tx_txn_ref on public.rns_transactions (txn_ref) where txn_ref is not null;
 alter table public.rns_transactions drop constraint if exists rns_transactions_target_person_id_fkey;
 alter table public.rns_transactions
     add constraint rns_transactions_target_person_id_fkey

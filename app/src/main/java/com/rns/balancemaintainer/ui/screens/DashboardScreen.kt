@@ -27,7 +27,14 @@ import com.rns.balancemaintainer.data.model.TargetPerson
 import com.rns.balancemaintainer.ui.theme.*
 import com.rns.balancemaintainer.ui.viewmodel.RnsUiState
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+
+fun formatTxDateTime(epochMillis: Long): String {
+    if (epochMillis <= 0L) return ""
+    return SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(epochMillis))
+}
 
 @Composable
 fun DashboardScreen(
@@ -306,6 +313,10 @@ fun DashboardScreen(
                             Column {
                                 Text(text = sourceName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = DeepNavy)
                                 Text(text = subtitle, fontSize = 12.sp, color = MutedSlate)
+                                val dateStr = formatTxDateTime(tx.createdAt)
+                                if (dateStr.isNotEmpty()) {
+                                    Text(text = dateStr, fontSize = 11.sp, color = MutedSlate)
+                                }
                             }
                         }
                         Text(

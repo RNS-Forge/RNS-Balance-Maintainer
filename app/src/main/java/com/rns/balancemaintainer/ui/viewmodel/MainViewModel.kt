@@ -187,7 +187,7 @@ class MainViewModel @Inject constructor(
         _uiState.update { it.copy(selectedPersonId = personId) }
     }
 
-    fun addMaster(name: String, bankAccount: String?, bankName: String?) {
+    fun addMaster(name: String, bankAccount: String?, bankName: String?, upiId: String? = null) {
         val email = _uiState.value.currentUser?.email ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
@@ -197,6 +197,7 @@ class MainViewModel @Inject constructor(
                     name = name.trim(),
                     bankAccount = bankAccount?.trim()?.takeIf { it.isNotEmpty() },
                     bankName = bankName?.trim()?.takeIf { it.isNotEmpty() },
+                    upiId = upiId?.trim()?.takeIf { it.isNotEmpty() },
                     createdAt = System.currentTimeMillis()
                 )
             ).onFailure { err ->
@@ -207,7 +208,7 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun updateMaster(id: Long, name: String, bankAccount: String?, bankName: String?) {
+    fun updateMaster(id: Long, name: String, bankAccount: String?, bankName: String?, upiId: String? = null) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             repository.updateMaster(
@@ -215,7 +216,8 @@ class MainViewModel @Inject constructor(
                 update = MasterAccountUpdate(
                     name = name.trim(),
                     bankAccount = bankAccount?.trim()?.takeIf { it.isNotEmpty() },
-                    bankName = bankName?.trim()?.takeIf { it.isNotEmpty() }
+                    bankName = bankName?.trim()?.takeIf { it.isNotEmpty() },
+                    upiId = upiId?.trim()?.takeIf { it.isNotEmpty() }
                 )
             ).onFailure { err ->
                 _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Failed to update master") }
@@ -264,8 +266,9 @@ class MainViewModel @Inject constructor(
             val stocks = stocksRes.getOrElse { emptyList() }
             val investments = investmentsRes.getOrElse { emptyList() }
 
+            val countedStatuses = setOf("MANUAL", "CLIENT_SUCCESS_UNVERIFIED", "VERIFIED", "SUBMITTED")
             val summaries = sources.map { person ->
-                val personTxs = txs.filter { it.sourcePersonId == person.id }
+                val personTxs = txs.filter { it.sourcePersonId == person.id && it.paymentStatus in countedStatuses }
                 val received = personTxs.filter { it.type == "RECEIVED" }.sumOf { it.amount }
                 val sent = personTxs.filter { it.type == "SENT" }.sumOf { it.amount }
                 SourcePersonSummary(
@@ -307,6 +310,7 @@ class MainViewModel @Inject constructor(
         bankName: String? = null,
         accountNumber: String? = null,
         ifsc: String? = null,
+        upiId: String? = null,
         notes: String? = null,
         masterId: Long? = _uiState.value.selectedMasterId
     ) {
@@ -322,6 +326,7 @@ class MainViewModel @Inject constructor(
                     bankName = bankName?.trim()?.takeIf { it.isNotEmpty() },
                     accountNumber = accountNumber?.trim()?.takeIf { it.isNotEmpty() },
                     ifscOrRouting = ifsc?.trim()?.takeIf { it.isNotEmpty() },
+                    upiId = upiId?.trim()?.takeIf { it.isNotEmpty() },
                     notes = notes?.trim()?.takeIf { it.isNotEmpty() },
                     createdAt = System.currentTimeMillis()
                 )
@@ -340,6 +345,7 @@ class MainViewModel @Inject constructor(
         bankName: String?,
         accountNumber: String?,
         ifsc: String?,
+        upiId: String? = null,
         notes: String?
     ) {
         viewModelScope.launch {
@@ -352,6 +358,7 @@ class MainViewModel @Inject constructor(
                     bankName = bankName?.trim()?.takeIf { it.isNotEmpty() },
                     accountNumber = accountNumber?.trim()?.takeIf { it.isNotEmpty() },
                     ifscOrRouting = ifsc?.trim()?.takeIf { it.isNotEmpty() },
+                    upiId = upiId?.trim()?.takeIf { it.isNotEmpty() },
                     notes = notes?.trim()?.takeIf { it.isNotEmpty() }
                 )
             ).onFailure { err ->
@@ -401,7 +408,9 @@ class MainViewModel @Inject constructor(
         type: String,
         amount: Double,
         note: String?,
-        masterId: Long? = _uiState.value.selectedMasterId
+        masterId: Long? = _uiState.value.selectedMasterId,
+        txnRef: String? = null,
+        paymentStatus: String = "MANUAL"
     ) {
         val email = _uiState.value.currentUser?.email ?: return
         viewModelScope.launch {
@@ -416,11 +425,35 @@ class MainViewModel @Inject constructor(
                     type = type,
                     amount = amount,
                     note = note?.trim()?.takeIf { it.isNotEmpty() },
+                    txnRef = txnRef,
+                    paymentStatus = paymentStatus,
                     createdAt = System.currentTimeMillis()
                 )
             ).onFailure { err ->
                 _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Failed to record transaction") }
                 return@launch
+            }
+            refreshAll()
+        }
+    }
+
+    fun completeUpiTransaction(
+        txnRef: String,
+        paymentStatus: String,
+        upiTxnId: String?,
+        approvalRef: String?
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true) }
+            repository.updateTransactionPaymentByRef(
+                txnRef = txnRef,
+                update = BalanceTransactionPaymentUpdate(
+                    paymentStatus = paymentStatus,
+                    upiTxnId = upiTxnId,
+                    approvalRef = approvalRef
+                )
+            ).onFailure { err ->
+                _uiState.update { it.copy(errorMessage = err.message ?: "Failed to update UPI payment status") }
             }
             refreshAll()
         }
@@ -568,6 +601,7 @@ class MainViewModel @Inject constructor(
                         type = "SENT",
                         amount = investedAmount,
                         note = "$investmentType: ${investmentTitle.trim()} (For ${investedForName.trim()})",
+                        paymentStatus = "MANUAL",
                         createdAt = now
                     )
                 ).onFailure { err ->

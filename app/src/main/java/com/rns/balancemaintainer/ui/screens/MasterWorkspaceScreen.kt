@@ -1,5 +1,7 @@
 package com.rns.balancemaintainer.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,8 +18,10 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.TrendingUp
@@ -25,6 +29,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -34,6 +39,7 @@ import com.rns.balancemaintainer.data.model.MasterAccount
 import com.rns.balancemaintainer.data.model.SourcePerson
 import com.rns.balancemaintainer.data.model.SourcePersonSummary
 import com.rns.balancemaintainer.data.model.StockInvestment
+import com.rns.balancemaintainer.ui.payment.SuperMoneyPaymentHelper
 import com.rns.balancemaintainer.ui.theme.*
 import com.rns.balancemaintainer.ui.viewmodel.RnsUiState
 import java.text.NumberFormat
@@ -53,12 +59,13 @@ fun MasterWorkspaceScreen(
     onSelectTab: (MasterTab) -> Unit,
     addTrigger: Int,
     onSelectPerson: (Long?) -> Unit,
-    onUpdateMaster: (id: Long, name: String, bankAccount: String?, bankName: String?) -> Unit,
+    onUpdateMaster: (id: Long, name: String, bankAccount: String?, bankName: String?, upiId: String?) -> Unit,
     onDeleteMaster: (id: Long) -> Unit,
-    onAddPerson: (name: String, phone: String?, bankName: String?, accountNumber: String?, ifsc: String?, notes: String?, masterId: Long?) -> Unit,
-    onUpdatePerson: (id: Long, name: String, phone: String?, bankName: String?, accountNumber: String?, ifsc: String?, notes: String?) -> Unit,
+    onAddPerson: (name: String, phone: String?, bankName: String?, accountNumber: String?, ifsc: String?, upiId: String?, notes: String?, masterId: Long?) -> Unit,
+    onUpdatePerson: (id: Long, name: String, phone: String?, bankName: String?, accountNumber: String?, ifsc: String?, upiId: String?, notes: String?) -> Unit,
     onDeletePerson: (id: Long) -> Unit,
-    onRecordTransaction: (sourceId: Long, targetId: Long?, bankName: String?, type: String, amount: Double, note: String?, masterId: Long?) -> Unit,
+    onRecordTransaction: (sourceId: Long, targetId: Long?, bankName: String?, type: String, amount: Double, note: String?, masterId: Long?, txnRef: String?, paymentStatus: String) -> Unit,
+    onCompleteUpiTransaction: (txnRef: String, paymentStatus: String, upiTxnId: String?, approvalRef: String?) -> Unit,
     onUpdateTransaction: (id: Long, sourceId: Long, targetId: Long?, bankName: String?, type: String, amount: Double, note: String?) -> Unit,
     onDeleteTransaction: (id: Long) -> Unit,
     onAddInvestment: (investedForName: String, isSelfAmount: Boolean, sourcePersonId: Long?, sourceBankName: String?, investmentType: String, title: String, amount: Double, note: String?, masterId: Long?) -> Unit,
@@ -106,7 +113,7 @@ fun MasterWorkspaceScreen(
             summary = selectedPerson,
             transactions = personTxs,
             onBack = { onSelectPerson(null) },
-            onAddAmount = { amount, bankName, note ->
+            onAddAmount = { amount, bankName, note, txnRef, status ->
                 onRecordTransaction(
                     selectedPerson.person.id,
                     null,
@@ -114,10 +121,12 @@ fun MasterWorkspaceScreen(
                     "RECEIVED",
                     amount,
                     note,
-                    master.id
+                    master.id,
+                    txnRef,
+                    status
                 )
             },
-            onMinusAmount = { amount, bankName, note ->
+            onMinusAmount = { amount, bankName, note, txnRef, status ->
                 onRecordTransaction(
                     selectedPerson.person.id,
                     null,
@@ -125,9 +134,12 @@ fun MasterWorkspaceScreen(
                     "SENT",
                     amount,
                     note,
-                    master.id
+                    master.id,
+                    txnRef,
+                    status
                 )
             },
+            onCompleteUpiTransaction = onCompleteUpiTransaction,
             onDeleteTransaction = onDeleteTransaction
         )
         return
@@ -213,8 +225,8 @@ fun MasterWorkspaceScreen(
                     summaries = masterSummaries,
                     addTrigger = addTrigger,
                     onPersonClick = { onSelectPerson(it.id) },
-                    onAddPerson = { name, phone, bank, acc, ifsc, notes ->
-                        onAddPerson(name, phone, bank, acc, ifsc, notes, master.id)
+                    onAddPerson = { name, phone, bank, acc, ifsc, upi, notes ->
+                        onAddPerson(name, phone, bank, acc, ifsc, upi, notes, master.id)
                     },
                     onUpdatePerson = onUpdatePerson,
                     onDeletePerson = onDeletePerson
@@ -246,8 +258,8 @@ fun MasterWorkspaceScreen(
             title = "Edit Master",
             initial = master,
             onDismiss = { showEditMasterDialog = false },
-            onConfirm = { name, bankAccount, bankName ->
-                onUpdateMaster(master.id, name, bankAccount, bankName)
+            onConfirm = { name, bankAccount, bankName, upiId ->
+                onUpdateMaster(master.id, name, bankAccount, bankName, upiId)
                 showEditMasterDialog = false
             }
         )
@@ -287,8 +299,8 @@ private fun MasterPersonsTab(
     summaries: List<SourcePersonSummary>,
     addTrigger: Int,
     onPersonClick: (SourcePerson) -> Unit,
-    onAddPerson: (name: String, phone: String?, bankName: String?, accountNumber: String?, ifsc: String?, notes: String?) -> Unit,
-    onUpdatePerson: (id: Long, name: String, phone: String?, bankName: String?, accountNumber: String?, ifsc: String?, notes: String?) -> Unit,
+    onAddPerson: (name: String, phone: String?, bankName: String?, accountNumber: String?, ifsc: String?, upiId: String?, notes: String?) -> Unit,
+    onUpdatePerson: (id: Long, name: String, phone: String?, bankName: String?, accountNumber: String?, ifsc: String?, upiId: String?, notes: String?) -> Unit,
     onDeletePerson: (id: Long) -> Unit
 ) {
     val currency = remember { NumberFormat.getCurrencyInstance(Locale("en", "IN")) }
@@ -392,8 +404,8 @@ private fun MasterPersonsTab(
             title = "Add Person to ${master.name}",
             initial = null,
             onDismiss = { showAddDialog = false },
-            onConfirm = { name, phone, bank, acc, ifsc, notes ->
-                onAddPerson(name, phone, bank, acc, ifsc, notes)
+            onConfirm = { name, phone, bank, acc, ifsc, upi, notes ->
+                onAddPerson(name, phone, bank, acc, ifsc, upi, notes)
                 showAddDialog = false
             }
         )
@@ -404,8 +416,8 @@ private fun MasterPersonsTab(
             title = "Edit / Rename Person",
             initial = current,
             onDismiss = { editingPerson = null },
-            onConfirm = { name, phone, bank, acc, ifsc, notes ->
-                onUpdatePerson(current.id, name, phone, bank, acc, ifsc, notes)
+            onConfirm = { name, phone, bank, acc, ifsc, upi, notes ->
+                onUpdatePerson(current.id, name, phone, bank, acc, ifsc, upi, notes)
                 editingPerson = null
             }
         )
@@ -439,13 +451,45 @@ private fun PersonDetailInsideMaster(
     summary: SourcePersonSummary,
     transactions: List<BalanceTransaction>,
     onBack: () -> Unit,
-    onAddAmount: (amount: Double, bankName: String?, note: String?) -> Unit,
-    onMinusAmount: (amount: Double, bankName: String?, note: String?) -> Unit,
+    onAddAmount: (amount: Double, bankName: String?, note: String?, txnRef: String?, status: String) -> Unit,
+    onMinusAmount: (amount: Double, bankName: String?, note: String?, txnRef: String?, status: String) -> Unit,
+    onCompleteUpiTransaction: (txnRef: String, paymentStatus: String, upiTxnId: String?, approvalRef: String?) -> Unit,
     onDeleteTransaction: (id: Long) -> Unit
 ) {
+    val context = LocalContext.current
     val currency = remember { NumberFormat.getCurrencyInstance(Locale("en", "IN")) }
     var showAddModal by remember { mutableStateOf(false) }
     var showMinusModal by remember { mutableStateOf(false) }
+    var pendingTxnRef by remember { mutableStateOf<String?>(null) }
+    var upiBannerMessage by remember { mutableStateOf<String?>(null) }
+
+    val upiLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { activityResult ->
+        val ref = pendingTxnRef ?: return@rememberLauncherForActivityResult
+        val parsed = SuperMoneyPaymentHelper.parseActivityResult(
+            resultCode = activityResult.resultCode,
+            data = activityResult.data,
+            expectedTxnRef = ref
+        )
+        onCompleteUpiTransaction(
+            ref,
+            parsed.status,
+            parsed.upiTxnId,
+            parsed.approvalRef
+        )
+        upiBannerMessage = when (parsed.status) {
+            "CLIENT_SUCCESS_UNVERIFIED" ->
+                "SuperMoney returned SUCCESS (Ref: $ref${parsed.upiTxnId?.let { ", UPI ID: $it" } ?: ""}). Marked unverified until bank reconciliation."
+            "SUBMITTED" ->
+                "Payment submitted in SuperMoney (Ref: $ref). Status is pending bank confirmation."
+            "CANCELLED" ->
+                "SuperMoney payment was cancelled (Ref: $ref)."
+            else ->
+                "SuperMoney payment failed (${parsed.rawStatus ?: "ERROR"}, Ref: $ref)."
+        }
+        pendingTxnRef = null
+    }
 
     Column(
         modifier = Modifier
@@ -480,6 +524,31 @@ private fun PersonDetailInsideMaster(
             modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (upiBannerMessage != null) {
+                item {
+                    Surface(
+                        color = LightBlueTint,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = upiBannerMessage ?: "",
+                                color = RoyalBlue,
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { upiBannerMessage = null }) {
+                                Text("OK", color = RoyalBlue)
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = RoyalBlue),
@@ -597,10 +666,16 @@ private fun PersonDetailInsideMaster(
                                     )
                                     val sub = listOfNotNull(
                                         tx.bankName?.takeIf { it.isNotBlank() }?.let { "Bank: $it" },
+                                        tx.paymentStatus.takeIf { it != "MANUAL" }?.let { "UPI: $it" },
+                                        tx.upiTxnId?.takeIf { it.isNotBlank() }?.let { "Txn: $it" },
                                         tx.note?.takeIf { it.isNotBlank() }
                                     ).joinToString(" | ")
                                     if (sub.isNotEmpty()) {
                                         Text(text = sub, fontSize = 12.sp, color = MutedSlate)
+                                    }
+                                    val dateStr = formatTxDateTime(tx.createdAt)
+                                    if (dateStr.isNotEmpty()) {
+                                        Text(text = dateStr, fontSize = 11.sp, color = MutedSlate)
                                     }
                                 }
                             }
@@ -629,10 +704,38 @@ private fun PersonDetailInsideMaster(
         AmountAdjustDialog(
             title = "Add Amount to ${summary.person.name}",
             defaultBank = master.bankName ?: summary.person.bankName ?: "",
+            targetUpiId = master.upiId,
+            targetUpiLabel = "Master UPI (${master.name})",
             onDismiss = { showAddModal = false },
-            onConfirm = { amount, bank, note ->
-                onAddAmount(amount, bank, note)
+            onSaveManual = { amount, bank, note ->
+                onAddAmount(amount, bank, note, null, "MANUAL")
                 showAddModal = false
+            },
+            onPayViaSuperMoney = { amount, bank, note, upiId ->
+                val intent = SuperMoneyPaymentHelper.buildPaymentIntent(
+                    context = context,
+                    payeeUpiId = upiId,
+                    payeeName = master.name,
+                    amount = amount,
+                    txnRef = SuperMoneyPaymentHelper.generateTxnRef().also { pendingTxnRef = it },
+                    note = note ?: "Add to ${master.name}"
+                )
+                val ref = pendingTxnRef
+                if (intent == null || ref == null) {
+                    pendingTxnRef = null
+                    showAddModal = false
+                    upiBannerMessage = "No UPI app (SuperMoney) found on this device. Use Save Only for manual entry."
+                } else {
+                    onAddAmount(amount, bank, note, ref, "PENDING")
+                    showAddModal = false
+                    try {
+                        upiLauncher.launch(intent)
+                    } catch (e: Exception) {
+                        onCompleteUpiTransaction(ref, "FAILED", null, null)
+                        pendingTxnRef = null
+                        upiBannerMessage = "Unable to open SuperMoney: ${e.message ?: "UPI app unavailable"}"
+                    }
+                }
             }
         )
     }
@@ -641,10 +744,38 @@ private fun PersonDetailInsideMaster(
         AmountAdjustDialog(
             title = "Minus Amount from ${summary.person.name}",
             defaultBank = master.bankName ?: summary.person.bankName ?: "",
+            targetUpiId = summary.person.upiId,
+            targetUpiLabel = "Person UPI (${summary.person.name})",
             onDismiss = { showMinusModal = false },
-            onConfirm = { amount, bank, note ->
-                onMinusAmount(amount, bank, note)
+            onSaveManual = { amount, bank, note ->
+                onMinusAmount(amount, bank, note, null, "MANUAL")
                 showMinusModal = false
+            },
+            onPayViaSuperMoney = { amount, bank, note, upiId ->
+                val ref = SuperMoneyPaymentHelper.generateTxnRef()
+                val intent = SuperMoneyPaymentHelper.buildPaymentIntent(
+                    context = context,
+                    payeeUpiId = upiId,
+                    payeeName = summary.person.name,
+                    amount = amount,
+                    txnRef = ref,
+                    note = note ?: "Pay to ${summary.person.name}"
+                )
+                if (intent == null) {
+                    showMinusModal = false
+                    upiBannerMessage = "No UPI app (SuperMoney) found on this device. Use Save Only for manual entry."
+                } else {
+                    pendingTxnRef = ref
+                    onMinusAmount(amount, bank, note, ref, "PENDING")
+                    showMinusModal = false
+                    try {
+                        upiLauncher.launch(intent)
+                    } catch (e: Exception) {
+                        onCompleteUpiTransaction(ref, "FAILED", null, null)
+                        pendingTxnRef = null
+                        upiBannerMessage = "Unable to open SuperMoney: ${e.message ?: "UPI app unavailable"}"
+                    }
+                }
             }
         )
     }
@@ -654,17 +785,46 @@ private fun PersonDetailInsideMaster(
 private fun AmountAdjustDialog(
     title: String,
     defaultBank: String,
+    targetUpiId: String?,
+    targetUpiLabel: String,
     onDismiss: () -> Unit,
-    onConfirm: (amount: Double, bankName: String?, note: String?) -> Unit
+    onSaveManual: (amount: Double, bankName: String?, note: String?) -> Unit,
+    onPayViaSuperMoney: (amount: Double, bankName: String?, note: String?, upiId: String) -> Unit
 ) {
     var amountText by remember { mutableStateOf("") }
     var bankText by remember { mutableStateOf(defaultBank) }
+    var upiText by remember { mutableStateOf(targetUpiId ?: "") }
     var noteText by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = PureWhite,
-        title = { Text(title, fontWeight = FontWeight.Bold, color = DeepNavy, fontSize = 16.sp) },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    fontWeight = FontWeight.Bold,
+                    color = DeepNavy,
+                    fontSize = 16.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Cancel",
+                        tint = MutedSlate,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -672,6 +832,13 @@ private fun AmountAdjustDialog(
                     onValueChange = { amountText = it },
                     label = { Text("Amount") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = upiText,
+                    onValueChange = { upiText = it },
+                    label = { Text("$targetUpiLabel (UPI ID)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -689,22 +856,59 @@ private fun AmountAdjustDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                val isUpiValid = SuperMoneyPaymentHelper.isValidUpiId(upiText)
+                if (upiText.isNotBlank() && !isUpiValid) {
+                    Text(
+                        text = "Enter a valid UPI ID (example: name@bank)",
+                        color = ErrorRed,
+                        fontSize = 11.sp
+                    )
+                }
             }
         },
         confirmButton = {
             val amount = amountText.toDoubleOrNull()
-            Button(
-                onClick = {
-                    if (amount != null && amount > 0) {
-                        onConfirm(amount, bankText.trim().ifEmpty { null }, noteText.trim().ifEmpty { null })
-                    }
-                },
-                enabled = (amount != null && amount > 0),
-                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
-            ) { Text("Save") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = MutedSlate) }
+            val isAmountValid = amount != null && amount > 0
+            val isUpiValid = SuperMoneyPaymentHelper.isValidUpiId(upiText)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        if (isAmountValid) {
+                            onSaveManual(amount!!, bankText.trim().ifEmpty { null }, noteText.trim().ifEmpty { null })
+                        }
+                    },
+                    enabled = isAmountValid,
+                    border = BorderStroke(1.dp, DeepNavy),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = DeepNavy),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).height(46.dp)
+                ) {
+                    Text("Save Only", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
+                }
+                Button(
+                    onClick = {
+                        if (isAmountValid && isUpiValid) {
+                            onPayViaSuperMoney(
+                                amount!!,
+                                bankText.trim().ifEmpty { null },
+                                noteText.trim().ifEmpty { null },
+                                upiText.trim()
+                            )
+                        }
+                    },
+                    enabled = isAmountValid && isUpiValid,
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue, contentColor = PureWhite),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).height(46.dp)
+                ) {
+                    Icon(Icons.Default.Payment, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("SuperMoney", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
+                }
+            }
         }
     )
 }
@@ -1093,6 +1297,10 @@ private fun MasterTransactionsTab(
                                     tx.note?.takeIf { it.isNotBlank() }
                                 ).joinToString(" | ")
                                 Text(sub, fontSize = 12.sp, color = MutedSlate)
+                                val dateStr = formatTxDateTime(tx.createdAt)
+                                if (dateStr.isNotEmpty()) {
+                                    Text(dateStr, fontSize = 11.sp, color = MutedSlate)
+                                }
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1121,11 +1329,12 @@ fun MasterFormDialog(
     title: String,
     initial: MasterAccount?,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, bankAccount: String?, bankName: String?) -> Unit
+    onConfirm: (name: String, bankAccount: String?, bankName: String?, upiId: String?) -> Unit
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var bankAccount by remember { mutableStateOf(initial?.bankAccount ?: "") }
     var bankName by remember { mutableStateOf(initial?.bankName ?: "") }
+    var upiId by remember { mutableStateOf(initial?.upiId ?: "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1154,11 +1363,18 @@ fun MasterFormDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = upiId,
+                    onValueChange = { upiId = it },
+                    label = { Text("Master UPI ID (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(name, bankAccount, bankName) },
+                onClick = { onConfirm(name, bankAccount, bankName, upiId) },
                 enabled = name.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
             ) { Text("Save") }
@@ -1174,13 +1390,14 @@ private fun MasterPersonDialog(
     title: String,
     initial: SourcePerson?,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, phone: String?, bankName: String?, accountNumber: String?, ifsc: String?, notes: String?) -> Unit
+    onConfirm: (name: String, phone: String?, bankName: String?, accountNumber: String?, ifsc: String?, upiId: String?, notes: String?) -> Unit
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var phone by remember { mutableStateOf(initial?.phone ?: "") }
     var bankName by remember { mutableStateOf(initial?.bankName ?: "") }
     var accountNumber by remember { mutableStateOf(initial?.accountNumber ?: "") }
     var ifsc by remember { mutableStateOf(initial?.ifscOrRouting ?: "") }
+    var upiId by remember { mutableStateOf(initial?.upiId ?: "") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
 
     AlertDialog(
@@ -1190,6 +1407,7 @@ private fun MasterPersonDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Person Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = upiId, onValueChange = { upiId = it }, label = { Text("Person UPI ID (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = bankName, onValueChange = { bankName = it }, label = { Text("Bank Name (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = accountNumber, onValueChange = { accountNumber = it }, label = { Text("Account Number (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1199,7 +1417,7 @@ private fun MasterPersonDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(name, phone, bankName, accountNumber, ifsc, notes) },
+                onClick = { onConfirm(name, phone, bankName, accountNumber, ifsc, upiId, notes) },
                 enabled = name.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
             ) { Text("Save") }

@@ -19,6 +19,7 @@ data class MasterAccount(
     val name: String,
     @SerialName("bank_account") val bankAccount: String? = null,
     @SerialName("bank_name") val bankName: String? = null,
+    @SerialName("upi_id") val upiId: String? = null,
     @SerialName("created_at") val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -28,6 +29,7 @@ data class MasterAccountInsert(
     val name: String,
     @SerialName("bank_account") val bankAccount: String? = null,
     @SerialName("bank_name") val bankName: String? = null,
+    @SerialName("upi_id") val upiId: String? = null,
     @SerialName("created_at") val createdAt: Long
 )
 
@@ -35,7 +37,8 @@ data class MasterAccountInsert(
 data class MasterAccountUpdate(
     val name: String,
     @SerialName("bank_account") val bankAccount: String? = null,
-    @SerialName("bank_name") val bankName: String? = null
+    @SerialName("bank_name") val bankName: String? = null,
+    @SerialName("upi_id") val upiId: String? = null
 )
 
 @Serializable
@@ -48,6 +51,7 @@ data class SourcePerson(
     @SerialName("bank_name") val bankName: String? = null,
     @SerialName("account_number") val accountNumber: String? = null,
     @SerialName("ifsc_or_routing") val ifscOrRouting: String? = null,
+    @SerialName("upi_id") val upiId: String? = null,
     val notes: String? = null,
     @SerialName("created_at") val createdAt: Long = System.currentTimeMillis()
 )
@@ -61,6 +65,7 @@ data class SourcePersonInsert(
     @SerialName("bank_name") val bankName: String? = null,
     @SerialName("account_number") val accountNumber: String? = null,
     @SerialName("ifsc_or_routing") val ifscOrRouting: String? = null,
+    @SerialName("upi_id") val upiId: String? = null,
     val notes: String? = null,
     @SerialName("created_at") val createdAt: Long
 )
@@ -72,6 +77,7 @@ data class SourcePersonUpdate(
     @SerialName("bank_name") val bankName: String? = null,
     @SerialName("account_number") val accountNumber: String? = null,
     @SerialName("ifsc_or_routing") val ifscOrRouting: String? = null,
+    @SerialName("upi_id") val upiId: String? = null,
     val notes: String? = null
 )
 
@@ -107,6 +113,10 @@ data class BalanceTransaction(
     val type: String, // "RECEIVED" or "SENT"
     val amount: Double,
     val note: String? = null,
+    @SerialName("txn_ref") val txnRef: String? = null,
+    @SerialName("upi_txn_id") val upiTxnId: String? = null,
+    @SerialName("approval_ref") val approvalRef: String? = null,
+    @SerialName("payment_status") val paymentStatus: String = "MANUAL",
     @SerialName("created_at") val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -120,7 +130,18 @@ data class BalanceTransactionInsert(
     val type: String,
     val amount: Double,
     val note: String? = null,
+    @SerialName("txn_ref") val txnRef: String? = null,
+    @SerialName("upi_txn_id") val upiTxnId: String? = null,
+    @SerialName("approval_ref") val approvalRef: String? = null,
+    @SerialName("payment_status") val paymentStatus: String,
     @SerialName("created_at") val createdAt: Long
+)
+
+@Serializable
+data class BalanceTransactionPaymentUpdate(
+    @SerialName("payment_status") val paymentStatus: String,
+    @SerialName("upi_txn_id") val upiTxnId: String? = null,
+    @SerialName("approval_ref") val approvalRef: String? = null
 )
 
 @Serializable

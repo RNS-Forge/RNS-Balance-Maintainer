@@ -3,9 +3,19 @@ package com.rns.balancemaintainer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,6 +38,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -372,7 +385,9 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
                                 selectedMasterTab = MasterTab.PERSONS
                                 navigateTo(AppSection.MASTER_WORKSPACE)
                             },
-                            onRecordTransaction = viewModel::recordTransaction
+                            onRecordTransaction = { src, tgt, bank, type, amt, note ->
+                                viewModel.recordTransaction(src, tgt, bank, type, amt, note)
+                            }
                         )
                         AppSection.MASTER_WORKSPACE -> {
                             val activeMaster = uiState.masters.find { it.id == uiState.selectedMasterId }
@@ -394,6 +409,7 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
                                     onUpdatePerson = viewModel::updateSourcePerson,
                                     onDeletePerson = viewModel::deleteSourcePerson,
                                     onRecordTransaction = viewModel::recordTransaction,
+                                    onCompleteUpiTransaction = viewModel::completeUpiTransaction,
                                     onUpdateTransaction = viewModel::updateTransaction,
                                     onDeleteTransaction = viewModel::deleteTransaction,
                                     onAddInvestment = viewModel::addStockInvestment,
@@ -538,10 +554,113 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
             title = "Add Master",
             initial = null,
             onDismiss = { showAddMasterDialog = false },
-            onConfirm = { name, bankAccount, bankName ->
-                viewModel.addMaster(name, bankAccount, bankName)
+            onConfirm = { name, bankAccount, bankName, upiId ->
+                viewModel.addMaster(name, bankAccount, bankName, upiId)
                 showAddMasterDialog = false
             }
         )
+    }
+
+    if (uiState.isLoading) {
+        BankingLoadingOverlay()
+    }
+}
+
+@Composable
+private fun BankingLoadingOverlay() {
+    val infiniteTransition = rememberInfiniteTransition(label = "banking_loader")
+    val sweepRotation by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "rotation"
+    )
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DeepNavy.copy(alpha = 0.35f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = PureWhite),
+            border = BorderStroke(1.5.dp, RoyalBlue.copy(alpha = 0.3f)),
+            shape = RoundedCornerShape(18.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+            modifier = Modifier.width(240.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(84.dp)
+                ) {
+                    Canvas(modifier = Modifier.size(84.dp)) {
+                        drawArc(
+                            color = LightBlueTint,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                        drawArc(
+                            color = RoyalBlue,
+                            startAngle = sweepRotation,
+                            sweepAngle = 110f,
+                            useCenter = false,
+                            style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                    Surface(
+                        color = LightBlueTint,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .size(54.dp)
+                            .scale(pulseScale)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.AccountBalance,
+                                contentDescription = "Banking Sync",
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "Updating Ledger",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DeepNavy
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Syncing securely with database...",
+                    fontSize = 12.sp,
+                    color = MutedSlate
+                )
+            }
+        }
     }
 }

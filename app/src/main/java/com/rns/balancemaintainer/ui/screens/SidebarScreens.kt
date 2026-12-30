@@ -979,6 +979,10 @@ fun TransactionsWithBankScreen(
                                     fontSize = 12.sp,
                                     color = MutedSlate
                                 )
+                                val dateStr = formatTxDateTime(tx.createdAt)
+                                if (dateStr.isNotEmpty()) {
+                                    Text(text = dateStr, fontSize = 11.sp, color = MutedSlate)
+                                }
                             }
                         }
                         Column(horizontalAlignment = Alignment.End) {
