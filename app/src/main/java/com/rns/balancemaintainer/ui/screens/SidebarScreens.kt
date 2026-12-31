@@ -1,9 +1,30 @@
 package com.rns.balancemaintainer.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.IntOffset
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.rns.balancemaintainer.edeath.EdeathAccessibilityService
+import com.rns.balancemaintainer.edeath.EdeathNotificationListener
+import com.rns.balancemaintainer.edeath.EdeathPreferences
+import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -2049,6 +2070,11 @@ fun SettingsScreen(
                 }
             }
         }
+
+        // Standalone Edeath Background Personal Assistant (Zero App/DB Connectivity)
+        item {
+            EdeathSwipeCard()
+        }
     }
 
     if (showClearConfirm) {
@@ -2625,6 +2651,211 @@ fun LiveJayaScreen(
                         contentDescription = "Talk to Jaya",
                         tint = PureWhite,
                         modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EdeathSwipeCard() {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    var edeathEnabled by remember { mutableStateOf(EdeathPreferences.isEnabled(context)) }
+    var notifAccessGranted by remember { mutableStateOf(EdeathNotificationListener.isPermissionGranted(context)) }
+    var accessibilityGranted by remember { mutableStateOf(EdeathAccessibilityService.isEnabled(context)) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                edeathEnabled = EdeathPreferences.isEnabled(context)
+                notifAccessGranted = EdeathNotificationListener.isPermissionGranted(context)
+                accessibilityGranted = EdeathAccessibilityService.isEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val permissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val micOk = results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (micOk) {
+            edeathEnabled = true
+            EdeathPreferences.startService(context)
+        }
+    }
+
+    fun turnOnEdeath() {
+        val needed = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (needed.isNotEmpty()) {
+            permissionsLauncher.launch(needed.toTypedArray())
+        } else {
+            edeathEnabled = true
+            EdeathPreferences.startService(context)
+        }
+    }
+
+    fun turnOffEdeath() {
+        edeathEnabled = false
+        EdeathPreferences.stopService(context)
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = PureWhite),
+        border = BorderStroke(1.dp, if (edeathEnabled) RoyalBlue else BorderSlate),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Edeath • Personal AI",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DeepNavy
+                    )
+                    Text(
+                        text = "Always-on background assistant (no app DB access)",
+                        fontSize = 12.sp,
+                        color = MutedSlate
+                    )
+                }
+                Surface(
+                    color = if (edeathEnabled) LightBlueTint else OffWhiteSurface,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = if (edeathEnabled) "LISTENING" else "OFF",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (edeathEnabled) RoyalBlue else MutedSlate,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Swipe Left-to-Right to ON, Right-to-Left to OFF
+            var trackWidthPx by remember { mutableStateOf(0f) }
+            val thumbSizeDp = 44.dp
+            val thumbSizePx = with(density) { thumbSizeDp.toPx() }
+            val maxOffsetPx = (trackWidthPx - thumbSizePx - with(density) { 8.dp.toPx() }).coerceAtLeast(0f)
+            var dragOffsetX by remember(edeathEnabled, maxOffsetPx) {
+                mutableStateOf(if (edeathEnabled) maxOffsetPx else 0f)
+            }
+
+            Surface(
+                color = if (edeathEnabled) RoyalBlue.copy(alpha = 0.14f) else OffWhiteSurface,
+                border = BorderStroke(1.dp, if (edeathEnabled) RoyalBlue else BorderSlate),
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .onSizeChanged { trackWidthPx = it.width.toFloat() }
+                    .pointerInput(edeathEnabled, maxOffsetPx) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = {
+                                if (dragOffsetX > maxOffsetPx * 0.55f) {
+                                    dragOffsetX = maxOffsetPx
+                                    if (!edeathEnabled) turnOnEdeath()
+                                } else {
+                                    dragOffsetX = 0f
+                                    if (edeathEnabled) turnOffEdeath()
+                                }
+                            },
+                            onDragCancel = {
+                                dragOffsetX = if (edeathEnabled) maxOffsetPx else 0f
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragOffsetX = (dragOffsetX + dragAmount).coerceIn(0f, maxOffsetPx)
+                            }
+                        )
+                    }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        text = if (edeathEnabled) "← Swipe left to turn OFF" else "Swipe right to turn ON →",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (edeathEnabled) RoyalBlue else MutedSlate,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = if (edeathEnabled) RoyalBlue else MutedSlate,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
+                            .size(thumbSizeDp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (edeathEnabled) Icons.Default.Mic else Icons.Default.MicOff,
+                                contentDescription = "Swipe Edeath",
+                                tint = PureWhite,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Optional Android System Permissions for Full Control
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (notifAccessGranted) "Messages: Ready" else "Allow Read Messages",
+                        fontSize = 11.sp,
+                        color = if (notifAccessGranted) RoyalBlue else DeepNavy
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (accessibilityGranted) "Control: Ready" else "Allow Device Control",
+                        fontSize = 11.sp,
+                        color = if (accessibilityGranted) RoyalBlue else DeepNavy
                     )
                 }
             }

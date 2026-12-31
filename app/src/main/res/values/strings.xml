@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">RNS Balance Maintainer</string>
+    <string name="edeath_accessibility_desc">Allows Edeath background voice assistant to control device toggles, open apps, and assist with actions while you remain in control of payment PINs.</string>
 </resources>

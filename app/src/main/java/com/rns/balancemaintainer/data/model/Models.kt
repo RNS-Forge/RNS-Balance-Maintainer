@@ -17,6 +17,7 @@ data class MasterAccount(
     val id: Long = 0,
     @SerialName("owner_email") val ownerEmail: String,
     val name: String,
+    val phone: String? = null,
     @SerialName("bank_account") val bankAccount: String? = null,
     @SerialName("bank_name") val bankName: String? = null,
     @SerialName("upi_id") val upiId: String? = null,
@@ -27,6 +28,7 @@ data class MasterAccount(
 data class MasterAccountInsert(
     @SerialName("owner_email") val ownerEmail: String,
     val name: String,
+    val phone: String? = null,
     @SerialName("bank_account") val bankAccount: String? = null,
     @SerialName("bank_name") val bankName: String? = null,
     @SerialName("upi_id") val upiId: String? = null,
@@ -36,6 +38,7 @@ data class MasterAccountInsert(
 @Serializable
 data class MasterAccountUpdate(
     val name: String,
+    val phone: String? = null,
     @SerialName("bank_account") val bankAccount: String? = null,
     @SerialName("bank_name") val bankName: String? = null,
     @SerialName("upi_id") val upiId: String? = null

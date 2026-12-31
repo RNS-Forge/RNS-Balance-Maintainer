@@ -1,5 +1,7 @@
 package com.rns.balancemaintainer.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -9,8 +11,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
@@ -23,7 +27,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,10 +45,15 @@ import com.rns.balancemaintainer.data.model.MasterAccount
 import com.rns.balancemaintainer.data.model.SourcePerson
 import com.rns.balancemaintainer.data.model.SourcePersonSummary
 import com.rns.balancemaintainer.data.model.StockInvestment
+import com.rns.balancemaintainer.edeath.EdeathAccessibilityService
+import com.rns.balancemaintainer.ui.payment.ReceiptShareHelper
 import com.rns.balancemaintainer.ui.payment.SuperMoneyPaymentHelper
 import com.rns.balancemaintainer.ui.theme.*
 import com.rns.balancemaintainer.ui.viewmodel.RnsUiState
+import com.rns.balancemaintainer.ui.viewmodel.WhatsAppBalanceNotification
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 enum class MasterTab(val title: String) {
@@ -59,7 +70,7 @@ fun MasterWorkspaceScreen(
     onSelectTab: (MasterTab) -> Unit,
     addTrigger: Int,
     onSelectPerson: (Long?) -> Unit,
-    onUpdateMaster: (id: Long, name: String, bankAccount: String?, bankName: String?, upiId: String?) -> Unit,
+    onUpdateMaster: (id: Long, name: String, phone: String?, bankAccount: String?, bankName: String?, upiId: String?) -> Unit,
     onDeleteMaster: (id: Long) -> Unit,
     onAddPerson: (name: String, phone: String?, bankName: String?, accountNumber: String?, ifsc: String?, upiId: String?, notes: String?, masterId: Long?) -> Unit,
     onUpdatePerson: (id: Long, name: String, phone: String?, bankName: String?, accountNumber: String?, ifsc: String?, upiId: String?, notes: String?) -> Unit,
@@ -102,6 +113,7 @@ fun MasterWorkspaceScreen(
 
     var showEditMasterDialog by remember { mutableStateOf(false) }
     var showDeleteMasterDialog by remember { mutableStateOf(false) }
+    var showMasterWhatsAppDialog by remember { mutableStateOf(false) }
 
     // If a person card was clicked, show Person Detail view inside this Master
     if (selectedPerson != null) {
@@ -145,6 +157,7 @@ fun MasterWorkspaceScreen(
         return
     }
 
+    val context = LocalContext.current
     val currency = remember { NumberFormat.getCurrencyInstance(Locale("en", "IN")) }
     val masterBalance = remember(masterSummaries) { masterSummaries.sumOf { it.currentBalance } }
 
@@ -172,6 +185,7 @@ fun MasterWorkspaceScreen(
                             color = DeepNavy
                         )
                         val bankSub = listOfNotNull(
+                            master.phone?.takeIf { it.isNotBlank() }?.let { "Ph: $it" },
                             master.bankName?.takeIf { it.isNotBlank() },
                             master.bankAccount?.takeIf { it.isNotBlank() }?.let { "A/C: $it" }
                         ).joinToString(" | ")
@@ -186,6 +200,9 @@ fun MasterWorkspaceScreen(
                         )
                     }
                     Row {
+                        IconButton(onClick = { showMasterWhatsAppDialog = true }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Send, contentDescription = "Update Master Balance on WhatsApp", tint = RoyalBlue, modifier = Modifier.size(18.dp))
+                        }
                         IconButton(onClick = { showEditMasterDialog = true }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Default.Edit, contentDescription = "Edit Master", tint = RoyalBlue, modifier = Modifier.size(18.dp))
                         }
@@ -253,13 +270,110 @@ fun MasterWorkspaceScreen(
         }
     }
 
+    if (showMasterWhatsAppDialog) {
+        val totalAdded = masterSummaries.sumOf { it.totalReceived }
+        val totalMinus = masterSummaries.sumOf { it.totalSent }
+        val masterSummary = SourcePersonSummary(
+            person = SourcePerson(
+                id = -master.id,
+                ownerEmail = master.ownerEmail,
+                masterId = master.id,
+                name = "${master.name} (Master)",
+                phone = master.phone,
+                bankName = master.bankName,
+                accountNumber = master.bankAccount,
+                upiId = master.upiId
+            ),
+            totalReceived = totalAdded,
+            totalSent = totalMinus,
+            currentBalance = masterBalance
+        )
+        PersonWhatsAppStatementDialog(
+            summary = masterSummary,
+            transactions = masterTransactions,
+            onDismiss = { showMasterWhatsAppDialog = false },
+            onSendText = { phoneInput, messageText ->
+                val rawDigits = phoneInput.filter { it.isDigit() }
+                val waDigits = when {
+                    rawDigits.length == 10 -> "91$rawDigits"
+                    rawDigits.length == 11 && rawDigits.startsWith("0") -> "91${rawDigits.drop(1)}"
+                    else -> rawDigits
+                }
+                val encodedMsg = Uri.encode(messageText)
+                val uri = if (waDigits.isNotBlank()) {
+                    Uri.parse("https://wa.me/$waDigits?text=$encodedMsg")
+                } else {
+                    Uri.parse("https://wa.me/?text=$encodedMsg")
+                }
+                runCatching {
+                    EdeathAccessibilityService.instance?.scheduleAutoSendAndPin(7000L)
+                    context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp"))
+                }.onFailure {
+                    runCatching {
+                        EdeathAccessibilityService.instance?.scheduleAutoSendAndPin(7000L)
+                        context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp.w4b"))
+                    }.onFailure {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                    }
+                }
+                showMasterWhatsAppDialog = false
+            },
+            onShareReceiptImage = { phoneInput, messageText, includeHistoryInImage ->
+                val uri = if (includeHistoryInImage) {
+                    ReceiptShareHelper.createStatementImageUri(
+                        context = context,
+                        personName = masterSummary.person.name,
+                        phoneNumber = phoneInput,
+                        currentBalance = masterSummary.currentBalance,
+                        totalAdded = masterSummary.totalReceived,
+                        totalMinus = masterSummary.totalSent,
+                        transactions = masterTransactions
+                    )
+                } else {
+                    ReceiptShareHelper.createReceiptImageUri(
+                        context = context,
+                        notif = WhatsAppBalanceNotification(
+                            personName = masterSummary.person.name,
+                            phoneNumber = phoneInput,
+                            isAdded = true,
+                            amount = masterSummary.currentBalance,
+                            previousBalance = masterSummary.currentBalance,
+                            currentBalance = masterSummary.currentBalance,
+                            note = "Master Account Balance Update"
+                        )
+                    )
+                }
+                if (uri != null) {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_TEXT, messageText)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching {
+                        EdeathAccessibilityService.instance?.scheduleAutoSendAndPin(7000L)
+                        context.startActivity(Intent(shareIntent).setPackage("com.whatsapp"))
+                    }.onFailure {
+                        runCatching {
+                            EdeathAccessibilityService.instance?.scheduleAutoSendAndPin(7000L)
+                            context.startActivity(Intent(shareIntent).setPackage("com.whatsapp.w4b"))
+                        }.onFailure {
+                            runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share Master Balance")) }
+                        }
+                    }
+                }
+                showMasterWhatsAppDialog = false
+            }
+        )
+    }
+
     if (showEditMasterDialog) {
         MasterFormDialog(
             title = "Edit Master",
             initial = master,
             onDismiss = { showEditMasterDialog = false },
-            onConfirm = { name, bankAccount, bankName, upiId ->
-                onUpdateMaster(master.id, name, bankAccount, bankName, upiId)
+            onConfirm = { name, phone, bankAccount, bankName, upiId ->
+                onUpdateMaster(master.id, name, phone, bankAccount, bankName, upiId)
                 showEditMasterDialog = false
             }
         )
@@ -460,6 +574,7 @@ private fun PersonDetailInsideMaster(
     val currency = remember { NumberFormat.getCurrencyInstance(Locale("en", "IN")) }
     var showAddModal by remember { mutableStateOf(false) }
     var showMinusModal by remember { mutableStateOf(false) }
+    var showWhatsAppStatementDialog by remember { mutableStateOf(false) }
     var pendingTxnRef by remember { mutableStateOf<String?>(null) }
     var upiBannerMessage by remember { mutableStateOf<String?>(null) }
 
@@ -611,6 +726,20 @@ private fun PersonDetailInsideMaster(
             }
 
             item {
+                OutlinedButton(
+                    onClick = { showWhatsAppStatementDialog = true },
+                    border = BorderStroke(1.dp, RoyalBlue),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = RoyalBlue),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                ) {
+                    Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Update Current Balance (WhatsApp)", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            item {
                 Text(
                     text = "Transaction History",
                     fontSize = 15.sp,
@@ -698,6 +827,86 @@ private fun PersonDetailInsideMaster(
                 }
             }
         }
+    }
+
+    if (showWhatsAppStatementDialog) {
+        PersonWhatsAppStatementDialog(
+            summary = summary,
+            transactions = transactions,
+            onDismiss = { showWhatsAppStatementDialog = false },
+            onSendText = { phoneInput, messageText ->
+                val rawDigits = phoneInput.filter { it.isDigit() }
+                val waDigits = when {
+                    rawDigits.length == 10 -> "91$rawDigits"
+                    rawDigits.length == 11 && rawDigits.startsWith("0") -> "91${rawDigits.drop(1)}"
+                    else -> rawDigits
+                }
+                val encodedMsg = Uri.encode(messageText)
+                val uri = if (waDigits.isNotBlank()) {
+                    Uri.parse("https://wa.me/$waDigits?text=$encodedMsg")
+                } else {
+                    Uri.parse("https://wa.me/?text=$encodedMsg")
+                }
+                runCatching {
+                    EdeathAccessibilityService.instance?.scheduleAutoSendAndPin(7000L)
+                    context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp"))
+                }.onFailure {
+                    runCatching {
+                        EdeathAccessibilityService.instance?.scheduleAutoSendAndPin(7000L)
+                        context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp.w4b"))
+                    }.onFailure {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                    }
+                }
+                showWhatsAppStatementDialog = false
+            },
+            onShareReceiptImage = { phoneInput, messageText, includeHistoryInImage ->
+                val uri = if (includeHistoryInImage) {
+                    ReceiptShareHelper.createStatementImageUri(
+                        context = context,
+                        personName = summary.person.name,
+                        phoneNumber = phoneInput,
+                        currentBalance = summary.currentBalance,
+                        totalAdded = summary.totalReceived,
+                        totalMinus = summary.totalSent,
+                        transactions = transactions
+                    )
+                } else {
+                    ReceiptShareHelper.createReceiptImageUri(
+                        context = context,
+                        notif = WhatsAppBalanceNotification(
+                            personName = summary.person.name,
+                            phoneNumber = phoneInput,
+                            isAdded = true,
+                            amount = summary.currentBalance,
+                            previousBalance = summary.currentBalance,
+                            currentBalance = summary.currentBalance,
+                            note = "Current Balance Update"
+                        )
+                    )
+                }
+                if (uri != null) {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_TEXT, messageText)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching {
+                        EdeathAccessibilityService.instance?.scheduleAutoSendAndPin(7000L)
+                        context.startActivity(Intent(shareIntent).setPackage("com.whatsapp"))
+                    }.onFailure {
+                        runCatching {
+                            EdeathAccessibilityService.instance?.scheduleAutoSendAndPin(7000L)
+                            context.startActivity(Intent(shareIntent).setPackage("com.whatsapp.w4b"))
+                        }.onFailure {
+                            runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share Balance Receipt")) }
+                        }
+                    }
+                }
+                showWhatsAppStatementDialog = false
+            }
+        )
     }
 
     if (showAddModal) {
@@ -1329,9 +1538,10 @@ fun MasterFormDialog(
     title: String,
     initial: MasterAccount?,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, bankAccount: String?, bankName: String?, upiId: String?) -> Unit
+    onConfirm: (name: String, phone: String?, bankAccount: String?, bankName: String?, upiId: String?) -> Unit
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
+    var phone by remember { mutableStateOf(initial?.phone ?: "") }
     var bankAccount by remember { mutableStateOf(initial?.bankAccount ?: "") }
     var bankName by remember { mutableStateOf(initial?.bankName ?: "") }
     var upiId by remember { mutableStateOf(initial?.upiId ?: "") }
@@ -1347,6 +1557,14 @@ fun MasterFormDialog(
                     onValueChange = { name = it },
                     label = { Text("Master Name") },
                     singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("Phone Number (Optional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1374,7 +1592,7 @@ fun MasterFormDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(name, bankAccount, bankName, upiId) },
+                onClick = { onConfirm(name, phone, bankAccount, bankName, upiId) },
                 enabled = name.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue)
             ) { Text("Save") }
@@ -1424,6 +1642,146 @@ private fun MasterPersonDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel", color = MutedSlate) }
+        }
+    )
+}
+
+@Composable
+fun PersonWhatsAppStatementDialog(
+    summary: SourcePersonSummary,
+    transactions: List<BalanceTransaction>,
+    onDismiss: () -> Unit,
+    onSendText: (phone: String, message: String) -> Unit,
+    onShareReceiptImage: (phone: String, message: String, includeHistoryInImage: Boolean) -> Unit
+) {
+    val currency = remember { NumberFormat.getCurrencyInstance(Locale("en", "IN")) }
+    val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
+    var phoneInput by remember(summary.person.id) { mutableStateOf(summary.person.phone.orEmpty()) }
+    val sortedTxs = remember(transactions) { transactions.sortedByDescending { it.createdAt } }
+
+    val currentOnlyText = buildString {
+        appendLine("Hello ${summary.person.name},")
+        appendLine("Your Current Balance:")
+        appendLine("Current Balance: ${currency.format(summary.currentBalance)}")
+        appendLine("Total Added: ${currency.format(summary.totalReceived)}")
+        append("Total Subtracted: ${currency.format(summary.totalSent)}")
+    }.trim()
+
+    val historyAndCurrentText = buildString {
+        appendLine("Hello ${summary.person.name},")
+        appendLine("Your Balance & Transaction History:")
+        appendLine("Current Balance: ${currency.format(summary.currentBalance)}")
+        appendLine("Total Added: ${currency.format(summary.totalReceived)}")
+        appendLine("Total Subtracted: ${currency.format(summary.totalSent)}")
+        if (sortedTxs.isNotEmpty()) {
+            appendLine("")
+            appendLine("Transactions (${sortedTxs.size}):")
+            sortedTxs.take(25).forEachIndexed { idx, tx ->
+                val sign = if (tx.type == "RECEIVED") "+" else "-"
+                val tag = if (tx.type == "RECEIVED") "Added" else "Minus"
+                val notePart = tx.note?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                appendLine("${idx + 1}. $tag $sign${currency.format(tx.amount)} • ${dateFmt.format(Date(tx.createdAt))}$notePart")
+            }
+            if (sortedTxs.size > 25) {
+                append("...and ${sortedTxs.size - 25} more transactions")
+            }
+        } else {
+            append("No transactions recorded yet.")
+        }
+    }.trim()
+
+    val hasValidPhone = phoneInput.filter { it.isDigit() }.length >= 10
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PureWhite,
+        title = {
+            Column {
+                Text(
+                    text = "Update Balance on WhatsApp",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DeepNavy
+                )
+                Text(
+                    text = "Send current balance receipt, history, or both to ${summary.person.name}",
+                    fontSize = 12.sp,
+                    color = MutedSlate
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = phoneInput,
+                    onValueChange = { phoneInput = it },
+                    label = { Text("WhatsApp Phone Number") },
+                    placeholder = { Text("e.g. 9876543210") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Surface(
+                    color = OffWhiteSurface,
+                    border = BorderStroke(1.dp, BorderSlate),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = historyAndCurrentText,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = DeepNavy,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+
+                Button(
+                    onClick = { onShareReceiptImage(phoneInput, currentOnlyText, false) },
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue, contentColor = PureWhite),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Send Current Balance Receipt", fontSize = 13.sp)
+                }
+
+                OutlinedButton(
+                    onClick = { onSendText(phoneInput, historyAndCurrentText) },
+                    enabled = hasValidPhone,
+                    border = BorderStroke(1.dp, RoyalBlue),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Send, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Send Recent & All History (Text)", color = RoyalBlue, fontSize = 13.sp)
+                }
+
+                OutlinedButton(
+                    onClick = { onShareReceiptImage(phoneInput, historyAndCurrentText, true) },
+                    border = BorderStroke(1.dp, DeepNavy),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.ReceiptLong, contentDescription = null, tint = DeepNavy, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Send Current + History Receipt", color = DeepNavy, fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = MutedSlate)
+            }
         }
     )
 }

@@ -18,6 +18,25 @@ import javax.inject.Inject
 
 data class AiChatMessage(val isUser: Boolean, val text: String)
 
+data class WhatsAppBalanceNotification(
+    val personName: String,
+    val phoneNumber: String,
+    val isAdded: Boolean,
+    val amount: Double,
+    val previousBalance: Double,
+    val currentBalance: Double,
+    val note: String? = null,
+    val viaSuperMoney: Boolean = false,
+    val txnRef: String? = null,
+    val upiTxnId: String? = null,
+    val paymentStatus: String = "MANUAL"
+)
+
+data class WhatsAppStatementRequest(
+    val summary: SourcePersonSummary,
+    val transactions: List<BalanceTransaction>
+)
+
 data class RnsUiState(
     val currentUser: AppAccount? = null,
     val isSessionRestoring: Boolean = true,
@@ -43,7 +62,9 @@ data class RnsUiState(
             text = "Hi! I am your friend Jaya, working as a banker and maintainer in RNS Banks. Ask me about your maintained balances, source persons, target bank transfers, or stock balances!"
         )
     ),
-    val isAiLoading: Boolean = false
+    val isAiLoading: Boolean = false,
+    val pendingWhatsAppNotification: WhatsAppBalanceNotification? = null,
+    val pendingWhatsAppStatement: WhatsAppStatementRequest? = null
 )
 
 @HiltViewModel
@@ -55,6 +76,7 @@ class MainViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(RnsUiState())
     val uiState: StateFlow<RnsUiState> = _uiState.asStateFlow()
+    private val pendingUpiNotifications = mutableMapOf<String, WhatsAppBalanceNotification>()
 
     init {
         viewModelScope.launch {
@@ -98,6 +120,14 @@ class MainViewModel @Inject constructor(
 
     fun clearStatus() {
         _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    fun dismissWhatsAppNotification() {
+        _uiState.update { it.copy(pendingWhatsAppNotification = null) }
+    }
+
+    fun dismissWhatsAppStatement() {
+        _uiState.update { it.copy(pendingWhatsAppStatement = null) }
     }
 
     fun login(email: String, password: String) {
@@ -187,7 +217,7 @@ class MainViewModel @Inject constructor(
         _uiState.update { it.copy(selectedPersonId = personId) }
     }
 
-    fun addMaster(name: String, bankAccount: String?, bankName: String?, upiId: String? = null) {
+    fun addMaster(name: String, phone: String? = null, bankAccount: String?, bankName: String?, upiId: String? = null) {
         val email = _uiState.value.currentUser?.email ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
@@ -195,6 +225,7 @@ class MainViewModel @Inject constructor(
                 MasterAccountInsert(
                     ownerEmail = email,
                     name = name.trim(),
+                    phone = phone?.trim()?.takeIf { it.isNotEmpty() },
                     bankAccount = bankAccount?.trim()?.takeIf { it.isNotEmpty() },
                     bankName = bankName?.trim()?.takeIf { it.isNotEmpty() },
                     upiId = upiId?.trim()?.takeIf { it.isNotEmpty() },
@@ -208,13 +239,14 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun updateMaster(id: Long, name: String, bankAccount: String?, bankName: String?, upiId: String? = null) {
+    fun updateMaster(id: Long, name: String, phone: String? = null, bankAccount: String?, bankName: String?, upiId: String? = null) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             repository.updateMaster(
                 id = id,
                 update = MasterAccountUpdate(
                     name = name.trim(),
+                    phone = phone?.trim()?.takeIf { it.isNotEmpty() },
                     bankAccount = bankAccount?.trim()?.takeIf { it.isNotEmpty() },
                     bankName = bankName?.trim()?.takeIf { it.isNotEmpty() },
                     upiId = upiId?.trim()?.takeIf { it.isNotEmpty() }
@@ -413,6 +445,19 @@ class MainViewModel @Inject constructor(
         paymentStatus: String = "MANUAL"
     ) {
         val email = _uiState.value.currentUser?.email ?: return
+        val person = _uiState.value.sourcePersons.find { it.id == sourcePersonId }
+        val previousBalance = _uiState.value.sourceSummaries
+            .find { it.person.id == sourcePersonId }
+            ?.currentBalance
+            ?: _uiState.value.transactions
+                .filter { it.sourcePersonId == sourcePersonId }
+                .let { list ->
+                    list.filter { it.type == "RECEIVED" }.sumOf { it.amount } -
+                        list.filter { it.type == "SENT" }.sumOf { it.amount }
+                }
+        val isAdded = (type == "RECEIVED")
+        val nextBalance = if (isAdded) previousBalance + amount else previousBalance - amount
+
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             repository.addTransaction(
@@ -434,6 +479,25 @@ class MainViewModel @Inject constructor(
                 return@launch
             }
             refreshAll()
+            if (person != null) {
+                val notif = WhatsAppBalanceNotification(
+                    personName = person.name,
+                    phoneNumber = person.phone.orEmpty(),
+                    isAdded = isAdded,
+                    amount = amount,
+                    previousBalance = previousBalance,
+                    currentBalance = nextBalance,
+                    note = note?.trim()?.takeIf { n -> n.isNotEmpty() },
+                    viaSuperMoney = (paymentStatus != "MANUAL"),
+                    txnRef = txnRef,
+                    paymentStatus = paymentStatus
+                )
+                if (paymentStatus == "MANUAL") {
+                    _uiState.update { it.copy(pendingWhatsAppNotification = notif) }
+                } else if (paymentStatus == "PENDING_UPI" && !txnRef.isNullOrBlank()) {
+                    pendingUpiNotifications[txnRef] = notif
+                }
+            }
         }
     }
 
@@ -456,6 +520,19 @@ class MainViewModel @Inject constructor(
                 _uiState.update { it.copy(errorMessage = err.message ?: "Failed to update UPI payment status") }
             }
             refreshAll()
+            val pending = pendingUpiNotifications.remove(txnRef)
+            if (pending != null && (paymentStatus == "CLIENT_SUCCESS_UNVERIFIED" || paymentStatus == "SUBMITTED")) {
+                _uiState.update {
+                    it.copy(
+                        pendingWhatsAppNotification = pending.copy(
+                            viaSuperMoney = true,
+                            txnRef = txnRef,
+                            upiTxnId = upiTxnId,
+                            paymentStatus = paymentStatus
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -708,6 +785,18 @@ class MainViewModel @Inject constructor(
             )
         }
 
+        val actionReply = tryExecuteChatbotAction(prompt, state)
+        if (actionReply != null) {
+            _uiState.update {
+                it.copy(
+                    aiMessages = it.aiMessages + AiChatMessage(isUser = false, text = actionReply),
+                    isAiLoading = false
+                )
+            }
+            onReply?.invoke(actionReply)
+            return
+        }
+
         viewModelScope.launch {
             val reply = groqAiService.askFinancialAssistant(prompt, contextBuilder.toString(), history)
                 .getOrElse { "Error: ${it.message}" }
@@ -719,5 +808,105 @@ class MainViewModel @Inject constructor(
             }
             onReply?.invoke(reply)
         }
+    }
+
+    private fun tryExecuteChatbotAction(prompt: String, state: RnsUiState): String? {
+        val lower = prompt.lowercase()
+        val personsSorted = state.sourcePersons.sortedByDescending { it.name.length }
+
+        fun findMentionedPerson(): SourcePerson? {
+            return personsSorted.firstOrNull { p ->
+                p.name.isNotBlank() && Regex("\\b${Regex.escape(p.name.lowercase())}\\b").containsMatchIn(lower)
+            } ?: personsSorted.firstOrNull { p ->
+                p.name.isNotBlank() && lower.contains(p.name.lowercase())
+            }
+        }
+
+        // 1. Add or Minus amount via chat/voice
+        val isAddCmd = Regex("\\b(add|credit|deposit|received)\\b").containsMatchIn(lower)
+        val isMinusCmd = Regex("\\b(minus|subtract|deduct|debit|remove)\\b").containsMatchIn(lower)
+        if (isAddCmd || isMinusCmd) {
+            val amountMatch = Regex("(\\d+(?:\\.\\d{1,2})?)").find(prompt)
+            val amount = amountMatch?.groupValues?.get(1)?.toDoubleOrNull()
+            val person = findMentionedPerson()
+            if (amount != null && amount > 0 && person != null) {
+                val note = Regex("\\bnote\\s+(.+)$", RegexOption.IGNORE_CASE)
+                    .find(prompt)?.groupValues?.get(1)?.trim()
+                val prevBal = state.sourceSummaries.find { it.person.id == person.id }?.currentBalance ?: 0.0
+                val nextBal = if (isAddCmd) prevBal + amount else prevBal - amount
+                val type = if (isAddCmd) "RECEIVED" else "SENT"
+                recordTransaction(
+                    sourcePersonId = person.id,
+                    targetPersonId = null,
+                    bankName = person.bankName,
+                    type = type,
+                    amount = amount,
+                    note = note,
+                    masterId = person.masterId,
+                    txnRef = null,
+                    paymentStatus = "MANUAL"
+                )
+                val verb = if (isAddCmd) "added" else "subtracted"
+                return "Done! I $verb ₹${"%.2f".format(amount)} for ${person.name}. Previous balance was ₹${"%.2f".format(prevBal)}, and current balance is ₹${"%.2f".format(nextBal)}. I have opened the WhatsApp notification popup for you."
+            }
+        }
+
+        // 2. Send / Update Current Balance, Receipt, or History on WhatsApp via chat/voice
+        val wantsWhatsApp = "whatsapp" in lower || "send" in lower || "share" in lower || "notify" in lower || "update" in lower
+        val mentionsBalanceOrHistory = "balance" in lower || "history" in lower || "receipt" in lower || "statement" in lower || "transaction" in lower
+        if (wantsWhatsApp && mentionsBalanceOrHistory) {
+            val person = findMentionedPerson()
+            if (person != null) {
+                val summary = state.sourceSummaries.find { it.person.id == person.id }
+                    ?: SourcePersonSummary(person = person, totalReceived = 0.0, totalSent = 0.0, currentBalance = 0.0)
+                val personTxs = state.transactions.filter { it.sourcePersonId == person.id }
+                _uiState.update {
+                    it.copy(
+                        pendingWhatsAppStatement = WhatsAppStatementRequest(
+                            summary = summary,
+                            transactions = personTxs
+                        )
+                    )
+                }
+                return "Sure! I opened the WhatsApp balance and history options for ${person.name}. Their current balance is ₹${"%.2f".format(summary.currentBalance)}."
+            }
+
+            val master = state.masters.sortedByDescending { it.name.length }.firstOrNull { m ->
+                m.name.isNotBlank() && lower.contains(m.name.lowercase())
+            }
+            if (master != null) {
+                val mPersons = state.sourcePersons.filter { it.masterId == master.id }
+                val mPersonIds = mPersons.map { it.id }.toSet()
+                val mTxs = state.transactions.filter { it.masterId == master.id || it.sourcePersonId in mPersonIds }
+                val added = mTxs.filter { it.type == "RECEIVED" }.sumOf { it.amount }
+                val minus = mTxs.filter { it.type == "SENT" }.sumOf { it.amount }
+                val mSummary = SourcePersonSummary(
+                    person = SourcePerson(
+                        id = -master.id,
+                        ownerEmail = master.ownerEmail,
+                        masterId = master.id,
+                        name = "${master.name} (Master)",
+                        phone = master.phone,
+                        bankName = master.bankName,
+                        accountNumber = master.bankAccount,
+                        upiId = master.upiId
+                    ),
+                    totalReceived = added,
+                    totalSent = minus,
+                    currentBalance = added - minus
+                )
+                _uiState.update {
+                    it.copy(
+                        pendingWhatsAppStatement = WhatsAppStatementRequest(
+                            summary = mSummary,
+                            transactions = mTxs
+                        )
+                    )
+                }
+                return "Sure! I opened the WhatsApp account balance and history options for Master ${master.name}. Account balance is ₹${"%.2f".format(mSummary.currentBalance)}."
+            }
+        }
+
+        return null
     }
 }

@@ -1,7 +1,9 @@
 package com.rns.balancemaintainer
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.core.content.ContextCompat
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TrendingUp
@@ -41,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,6 +67,7 @@ import com.rns.balancemaintainer.ui.screens.LiveJayaScreen
 import com.rns.balancemaintainer.ui.screens.MasterFormDialog
 import com.rns.balancemaintainer.ui.screens.MasterTab
 import com.rns.balancemaintainer.ui.screens.MasterWorkspaceScreen
+import com.rns.balancemaintainer.ui.screens.PersonWhatsAppStatementDialog
 import com.rns.balancemaintainer.ui.screens.SettingsScreen
 import com.rns.balancemaintainer.ui.screens.StockInvestedScreen
 import com.rns.balancemaintainer.ui.theme.BorderSlate
@@ -69,10 +75,16 @@ import com.rns.balancemaintainer.ui.theme.DeepNavy
 import com.rns.balancemaintainer.ui.theme.ErrorRed
 import com.rns.balancemaintainer.ui.theme.LightBlueTint
 import com.rns.balancemaintainer.ui.theme.MutedSlate
+import com.rns.balancemaintainer.ui.theme.OffWhiteSurface
 import com.rns.balancemaintainer.ui.theme.PureWhite
 import com.rns.balancemaintainer.ui.theme.RnsBalanceMaintainerTheme
 import com.rns.balancemaintainer.ui.theme.RoyalBlue
+import com.rns.balancemaintainer.edeath.EdeathAccessibilityService
+import com.rns.balancemaintainer.ui.payment.ReceiptShareHelper
 import com.rns.balancemaintainer.ui.viewmodel.MainViewModel
+import com.rns.balancemaintainer.ui.viewmodel.WhatsAppBalanceNotification
+import java.text.NumberFormat
+import java.util.Locale
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -297,6 +309,159 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
         }
     }
 
+    val renderWhatsAppDialogs: @Composable () -> Unit = {
+        uiState.pendingWhatsAppNotification?.let { notif ->
+            WhatsAppBalanceNotifyDialog(
+                notification = notif,
+                onDismiss = { viewModel.dismissWhatsAppNotification() },
+                onSendWhatsApp = { phoneInput, messageText ->
+                    val rawDigits = phoneInput.filter { it.isDigit() }
+                    val waDigits = when {
+                        rawDigits.length == 10 -> "91$rawDigits"
+                        rawDigits.length == 11 && rawDigits.startsWith("0") -> "91${rawDigits.drop(1)}"
+                        else -> rawDigits
+                    }
+                    val encodedMsg = Uri.encode(messageText)
+                    val uri = if (waDigits.isNotBlank()) {
+                        Uri.parse("https://wa.me/$waDigits?text=$encodedMsg")
+                    } else {
+                        Uri.parse("https://wa.me/?text=$encodedMsg")
+                    }
+                    val launched = runCatching {
+                        EdeathAccessibilityService.instance?.scheduleAutoSendAndPin(7000L)
+                        context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp"))
+                        true
+                    }.getOrElse {
+                        runCatching {
+                            EdeathAccessibilityService.instance?.scheduleAutoSendAndPin(7000L)
+                            context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp.w4b"))
+                            true
+                        }.getOrElse {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                true
+                            }.getOrDefault(false)
+                        }
+                    }
+                    if (!launched) {
+                        companionBubble = "WhatsApp is not installed on this device."
+                    }
+                    viewModel.dismissWhatsAppNotification()
+                },
+                onShareReceiptImage = { phoneInput, messageText ->
+                    val updatedNotif = notif.copy(phoneNumber = phoneInput)
+                    val receiptUri = ReceiptShareHelper.createReceiptImageUri(context, updatedNotif)
+                    if (receiptUri != null) {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "image/png"
+                            putExtra(Intent.EXTRA_STREAM, receiptUri)
+                            putExtra(Intent.EXTRA_TEXT, messageText)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        val launched = runCatching {
+                            EdeathAccessibilityService.instance?.scheduleAutoSendAndPin(7000L)
+                            context.startActivity(Intent(shareIntent).setPackage("com.whatsapp"))
+                            true
+                        }.getOrElse {
+                            runCatching {
+                                EdeathAccessibilityService.instance?.scheduleAutoSendAndPin(7000L)
+                                context.startActivity(Intent(shareIntent).setPackage("com.whatsapp.w4b"))
+                                true
+                            }.getOrElse {
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share Payment Receipt"))
+                                    true
+                                }.getOrDefault(false)
+                            }
+                        }
+                        if (!launched) {
+                            companionBubble = "Unable to share receipt image."
+                        }
+                    } else {
+                        companionBubble = "Could not generate receipt image."
+                    }
+                    viewModel.dismissWhatsAppNotification()
+                }
+            )
+        }
+
+        uiState.pendingWhatsAppStatement?.let { req ->
+            PersonWhatsAppStatementDialog(
+                summary = req.summary,
+                transactions = req.transactions,
+                onDismiss = { viewModel.dismissWhatsAppStatement() },
+                onSendText = { phoneInput, messageText ->
+                    val rawDigits = phoneInput.filter { it.isDigit() }
+                    val waDigits = when {
+                        rawDigits.length == 10 -> "91$rawDigits"
+                        rawDigits.length == 11 && rawDigits.startsWith("0") -> "91${rawDigits.drop(1)}"
+                        else -> rawDigits
+                    }
+                    val encodedMsg = Uri.encode(messageText)
+                    val uri = if (waDigits.isNotBlank()) {
+                        Uri.parse("https://wa.me/$waDigits?text=$encodedMsg")
+                    } else {
+                        Uri.parse("https://wa.me/?text=$encodedMsg")
+                    }
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp"))
+                    }.onFailure {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp.w4b"))
+                        }.onFailure {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                        }
+                    }
+                    viewModel.dismissWhatsAppStatement()
+                },
+                onShareReceiptImage = { phoneInput, messageText, includeHistoryInImage ->
+                    val uri = if (includeHistoryInImage) {
+                        ReceiptShareHelper.createStatementImageUri(
+                            context = context,
+                            personName = req.summary.person.name,
+                            phoneNumber = phoneInput,
+                            currentBalance = req.summary.currentBalance,
+                            totalAdded = req.summary.totalReceived,
+                            totalMinus = req.summary.totalSent,
+                            transactions = req.transactions
+                        )
+                    } else {
+                        ReceiptShareHelper.createReceiptImageUri(
+                            context = context,
+                            notif = WhatsAppBalanceNotification(
+                                personName = req.summary.person.name,
+                                phoneNumber = phoneInput,
+                                isAdded = true,
+                                amount = req.summary.currentBalance,
+                                previousBalance = req.summary.currentBalance,
+                                currentBalance = req.summary.currentBalance,
+                                note = "Current Balance Update"
+                            )
+                        )
+                    }
+                    if (uri != null) {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "image/png"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_TEXT, messageText)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching {
+                            context.startActivity(Intent(shareIntent).setPackage("com.whatsapp"))
+                        }.onFailure {
+                            runCatching {
+                                context.startActivity(Intent(shareIntent).setPackage("com.whatsapp.w4b"))
+                            }.onFailure {
+                                runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share Balance Receipt")) }
+                            }
+                        }
+                    }
+                    viewModel.dismissWhatsAppStatement()
+                }
+            )
+        }
+    }
+
     if (showLiveJayaScreen) {
         LiveJayaScreen(
             isListening = isListening,
@@ -335,6 +500,7 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
                 showLiveJayaScreen = false
             }
         )
+        renderWhatsAppDialogs()
         return
     }
 
@@ -378,6 +544,7 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
                 voiceManager.stopSpeaking()
             }
         )
+        renderWhatsAppDialogs()
         return
     }
 
@@ -940,14 +1107,133 @@ fun RnsRootApp(viewModel: MainViewModel = hiltViewModel()) {
             title = "Add Master",
             initial = null,
             onDismiss = { showAddMasterDialog = false },
-            onConfirm = { name, bankAccount, bankName, upiId ->
-                viewModel.addMaster(name, bankAccount, bankName, upiId)
+            onConfirm = { name, phone, bankAccount, bankName, upiId ->
+                viewModel.addMaster(name, phone, bankAccount, bankName, upiId)
                 showAddMasterDialog = false
             }
         )
     }
 
+    renderWhatsAppDialogs()
+
     if (uiState.isLoading) {
         BankingLoadingOverlay()
     }
+}
+
+@Composable
+private fun WhatsAppBalanceNotifyDialog(
+    notification: WhatsAppBalanceNotification,
+    onDismiss: () -> Unit,
+    onSendWhatsApp: (phone: String, message: String) -> Unit,
+    onShareReceiptImage: (phone: String, message: String) -> Unit
+) {
+    val currency = remember { NumberFormat.getCurrencyInstance(Locale("en", "IN")) }
+    var phoneInput by remember(notification) { mutableStateOf(notification.phoneNumber) }
+
+    val actionLabel = if (notification.isAdded) "Added" else "Subtracted"
+    val signPrefix = if (notification.isAdded) "+" else "-"
+    val messageText = buildString {
+        appendLine("Hello ${notification.personName},")
+        if (notification.viaSuperMoney) {
+            appendLine("Paid via SuperMoney:")
+        } else {
+            appendLine("Your balance has been updated:")
+        }
+        appendLine("Previous Balance: ${currency.format(notification.previousBalance)}")
+        appendLine("$actionLabel Now: $signPrefix${currency.format(notification.amount)}")
+        appendLine("Current Balance: ${currency.format(notification.currentBalance)}")
+        if (!notification.upiTxnId.isNullOrBlank()) {
+            appendLine("UPI Txn ID: ${notification.upiTxnId}")
+        }
+        if (!notification.txnRef.isNullOrBlank()) {
+            appendLine("Ref: ${notification.txnRef}")
+        }
+        if (!notification.note.isNullOrBlank()) {
+            append("Note: ${notification.note}")
+        }
+    }.trim()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PureWhite,
+        title = {
+            Column {
+                Text(
+                    text = if (notification.viaSuperMoney) "SuperMoney Payment Done" else "Send WhatsApp Notification",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DeepNavy
+                )
+                Text(
+                    text = "Notify ${notification.personName} or share receipt image on WhatsApp",
+                    fontSize = 12.sp,
+                    color = MutedSlate
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = phoneInput,
+                    onValueChange = { phoneInput = it },
+                    label = { Text("WhatsApp Phone Number") },
+                    placeholder = { Text("e.g. 9876543210") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Surface(
+                    color = OffWhiteSurface,
+                    border = BorderStroke(1.dp, BorderSlate),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = messageText,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = DeepNavy,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+                OutlinedButton(
+                    onClick = { onShareReceiptImage(phoneInput, messageText) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Send,
+                        contentDescription = null,
+                        tint = RoyalBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Share Receipt Screenshot on WhatsApp", color = RoyalBlue, fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSendWhatsApp(phoneInput, messageText) },
+                enabled = phoneInput.filter { it.isDigit() }.length >= 10,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = RoyalBlue,
+                    contentColor = PureWhite
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Send,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Send Text")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Skip", color = MutedSlate)
+            }
+        }
+    )
 }

@@ -8,12 +8,14 @@ create table if not exists public.rns_masters (
     id bigserial primary key,
     owner_email text not null,
     name text not null,
+    phone text,
     bank_account text,
     bank_name text,
     upi_id text,
     created_at bigint not null
 );
 
+alter table public.rns_masters add column if not exists phone text;
 alter table public.rns_masters add column if not exists upi_id text;
 create index if not exists idx_rns_masters_owner on public.rns_masters (owner_email);
 
